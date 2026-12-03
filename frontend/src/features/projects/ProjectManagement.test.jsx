@@ -1,0 +1,182 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import api from '../../api/client.js';
+import { ConfirmationHost } from '../../components/ui.jsx';
+import { ProjectDirectory } from './ProjectDirectory.jsx';
+import { ProjectProfile } from './ProjectProfile.jsx';
+
+vi.mock('../../api/client.js', () => ({
+  default: { get: vi.fn(), patch: vi.fn() },
+  errorMessage: (error) =>
+    error.response?.data?.message ?? 'Could not load the project.',
+}));
+
+beforeEach(() => vi.resetAllMocks());
+afterEach(cleanup);
+
+it('applies the client and staff filters in the project directory', async () => {
+  const user = userEvent.setup();
+  api.get.mockImplementation(async (path) => ({
+    data:
+      path === '/projects/options'
+        ? {
+            clients: [{ id: 'client', name: 'Example Company' }],
+            staff: [{ id: 'staff', name: 'An Assigned Staff Member' }],
+          }
+        : { items: [], total: 0, page: 1, pageSize: 20 },
+  }));
+  render(
+    <MemoryRouter initialEntries={['/projects']}>
+      <ProjectDirectory user={{ permissions: { projects: ['view'] } }} />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('combobox', { name: 'Assigned staff filter' });
+  await user.click(
+    screen.getByRole('combobox', { name: 'Assigned staff filter' }),
+  );
+  await user.click(
+    await screen.findByRole('option', { name: 'An Assigned Staff Member' }),
+  );
+  await user.click(screen.getByRole('combobox', { name: 'Client filter' }));
+  await user.click(
+    await screen.findByRole('option', { name: 'Example Company' }),
+  );
+  await user.click(screen.getByRole('combobox', { name: 'Status filter' }));
+  await user.click(await screen.findByRole('option', { name: 'On hold' }));
+  await waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith(
+      '/projects/directory?page=1&status=on_hold&clientId=client&staffId=staff',
+      expect.anything(),
+    ),
+  );
+  expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull();
+});
+
+it('shows project tasks and reports, and confirms project completion', async () => {
+  const user = userEvent.setup();
+  const project = {
+    id: 'profile',
+    name: 'Build Project',
+    status: 'active',
+    priority: 'normal',
+    clientName: 'Client',
+    internalNotes: 'Private project text',
+    internalNotesVisibility: 'internal',
+    progress: {
+      completed: 1,
+      total: 2,
+      percent: 50,
+      nextMilestone: { name: 'Review design' },
+    },
+  };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/projects/profile') return { data: { ...project } };
+    if (path === '/scope-options?module=documents')
+      return {
+        data: {
+          scopes: [
+            {
+              clientId: 'client',
+              projectId: 'profile',
+              label: 'Project · Client / Build Project',
+            },
+          ],
+        },
+      };
+    if (path === '/documents?clientId=client&projectId=profile')
+      return {
+        data: [
+          {
+            id: 'project-doc',
+            name: 'Project reference',
+            category: 'Reference',
+            lastVersion: 1,
+            shared: false,
+          },
+        ],
+      };
+    if (path.startsWith('/tasks?') || path.startsWith('/reports?'))
+      return { data: [] };
+    return { data: { ...project } };
+  });
+  api.patch.mockRejectedValueOnce({
+    response: {
+      status: 409,
+      data: { code: 'OPEN_MILESTONES', message: 'Confirm to finish.' },
+    },
+  });
+  api.patch.mockImplementationOnce(async (_path, fields) => {
+    project.status = fields.status;
+    return { data: project };
+  });
+  const editor = {
+    permissions: {
+      projects: ['view', 'edit'],
+      documents: ['view', 'create', 'delete'],
+      tasks: ['view', 'create', 'edit', 'delete'],
+      reports: ['view', 'create', 'edit', 'approve', 'export'],
+    },
+  };
+  render(
+    <MemoryRouter initialEntries={['/projects/profile']}>
+      <ConfirmationHost />
+      <Routes>
+        <Route
+          path="/projects/:id"
+          element={<ProjectProfile user={editor} />}
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByRole('heading', { name: 'Build Project' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText('1 of 2 milestones done (50%)')).toBeInTheDocument();
+  expect(screen.queryByText('Private project text')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Tasks' }));
+  expect(screen.getByRole('button', { name: 'New task' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Reports' }));
+  expect(
+    screen.getByRole('button', { name: 'Generate report' }),
+  ).toBeInTheDocument();
+  expect(api.get).toHaveBeenCalledWith(
+    '/reports?projectId=profile',
+    expect.anything(),
+  );
+  expect(api.get).toHaveBeenCalledWith(
+    '/tasks?projectId=profile',
+    expect.anything(),
+  );
+  await user.click(screen.getByRole('button', { name: 'Documents' }));
+  expect(
+    await screen.findByRole('button', { name: 'Upload document' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Project reference')).toBeInTheDocument();
+  expect(api.get).toHaveBeenCalledWith(
+    '/documents?clientId=client&projectId=profile',
+    expect.anything(),
+  );
+  await user.click(screen.getByRole('button', { name: 'Upload document' }));
+  expect(await screen.findByLabelText(/File to upload/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Overview' }));
+  await user.click(screen.getByRole('button', { name: 'Edit profile' }));
+  await user.click(screen.getByRole('combobox', { name: 'Status' }));
+  await user.click(await screen.findByRole('option', { name: 'Completed' }));
+  await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  await user.click(await screen.findByRole('button', { name: 'Continue' }));
+  await waitFor(() =>
+    expect(api.patch).toHaveBeenNthCalledWith(
+      2,
+      '/projects/profile',
+      expect.objectContaining({
+        status: 'completed',
+        confirmOpenMilestones: true,
+      }),
+    ),
+  );
+  expect(api.patch.mock.calls[0][1]).not.toHaveProperty(
+    'confirmOpenMilestones',
+  );
+});

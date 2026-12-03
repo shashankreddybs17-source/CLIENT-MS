@@ -1,0 +1,1035 @@
+import {
+  Children,
+  cloneElement,
+  forwardRef,
+  isValidElement,
+  useEffect,
+  useRef,
+  useState,
+  useId,
+} from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleHelp,
+  ChevronDown,
+  Eye,
+  Info,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  Save,
+  Trash2,
+  Upload,
+  Download,
+  LogOut,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
+
+export function Brand({ dark = false }) {
+  return (
+    <div
+      className={`flex items-center gap-3 font-bold leading-tight tracking-tight ${dark ? 'text-text-primary' : 'text-white'}`}
+    >
+      <span
+        className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-sm font-bold text-white"
+        aria-hidden="true"
+      >
+        CM
+      </span>
+      <span>
+        Client Management
+        <small
+          className={`mt-1 block font-normal tracking-normal ${dark ? 'text-text-secondary' : 'text-sidebar-muted'}`}
+        >
+          Admin Panel
+        </small>
+      </span>
+    </div>
+  );
+}
+
+export function Field({ label, children, hint }) {
+  const id = useId();
+  let control = children;
+  if (isValidElement(children)) {
+    const Component =
+      children.type === 'select'
+        ? Select
+        : children.type === 'textarea'
+          ? Textarea
+          : children.type === 'input'
+            ? Input
+            : null;
+    if (Component) {
+      const multiple = Boolean(children.props.multiple);
+      control = cloneElement(children, {
+        id: children.props.id ?? id,
+        className: `${children.props.className ?? ''} ${multiple ? 'min-h-28' : ''}`,
+      });
+      control = <Component {...control.props} />;
+    } else {
+      control = cloneElement(children, { id: children.props.id ?? id });
+    }
+  }
+  return (
+    <div className="grid min-w-0 gap-1.5 text-sm">
+      <label
+        className={`font-medium text-text-primary ${children?.props?.required ? "after:ml-1 after:text-danger after:content-['*']" : ''}`}
+        htmlFor={control?.props?.id ?? id}
+      >
+        {label}
+      </label>
+      {control}
+      {hint && <small>{hint}</small>}
+    </div>
+  );
+}
+
+export function Notice({ error, children }) {
+  if (!error && !children) return null;
+  return <Alert tone={error ? 'error' : 'info'}>{error || children}</Alert>;
+}
+
+export function PageHeading({ title, description, action, icon: Icon }) {
+  return (
+    <header className="mb-1 flex flex-wrap items-start justify-between gap-4">
+      <div className="flex items-start gap-3">
+        {Icon && (
+          <span className="mt-1 grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary">
+            <Icon size={20} aria-hidden="true" />
+          </span>
+        )}
+        <div>
+          <h1 className="text-[23px] font-semibold tracking-tight sm:text-2xl">
+            {title}
+          </h1>
+          {description && (
+            <p className="mt-1 max-w-3xl text-sm text-text-secondary">
+              {description}
+            </p>
+          )}
+        </div>
+      </div>
+      {action}
+    </header>
+  );
+}
+
+export function EmptyState({
+  children,
+  icon: Icon = CircleHelp,
+  action,
+  compact = false,
+}) {
+  return (
+    <div
+      className={`grid ${compact ? 'min-h-36 px-4 py-5' : 'min-h-52 px-6 py-8'} justify-items-center content-center gap-3 rounded-xl border border-dashed border-border bg-white text-center text-sm text-text-secondary`}
+    >
+      <span className="grid h-12 w-12 place-items-center rounded-2xl bg-primary-soft text-primary">
+        <Icon size={22} aria-hidden="true" />
+      </span>
+      <p className="max-w-md leading-6">{children}</p>
+      {action}
+    </div>
+  );
+}
+
+export function FilterToolbar({
+  as: Component = 'section',
+  children,
+  className = '',
+  ...props
+}) {
+  return (
+    <Component
+      aria-label="Filters and actions"
+      className={`flex flex-wrap items-center gap-2 rounded-xl border border-border bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${className}`}
+      {...props}
+    >
+      {children}
+    </Component>
+  );
+}
+
+export function SearchInput({
+  value,
+  onChange,
+  onKeyDown,
+  placeholder = 'Search…',
+  className = '',
+  'aria-label': ariaLabel = 'Search',
+  ...props
+}) {
+  return (
+    <div className={`relative min-w-52 flex-1 ${className}`}>
+      <Search
+        aria-hidden="true"
+        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+        size={16}
+      />
+      <Input
+        {...props}
+        aria-label={ariaLabel}
+        className="min-h-9 pl-9 pr-9 text-[13px] shadow-none"
+        onChange={onChange}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        type="search"
+        value={value}
+      />
+      {value && (
+        <button
+          aria-label={`Clear ${ariaLabel.toLowerCase()}`}
+          className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-md text-muted hover:bg-page hover:text-text-primary"
+          onClick={() => onChange?.({ target: { value: '' } })}
+          type="button"
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function DebouncedSearch({
+  value = '',
+  onSearch,
+  delay = 300,
+  ...props
+}) {
+  const [draftState, setDraftState] = useState({ source: value, value });
+  const draft = draftState.source === value ? draftState.value : value;
+  const callback = useRef(onSearch);
+  useEffect(() => {
+    callback.current = onSearch;
+  }, [onSearch]);
+  useEffect(() => {
+    if (draft === value) return undefined;
+    const timer = window.setTimeout(() => callback.current?.(draft), delay);
+    return () => window.clearTimeout(timer);
+  }, [draft, delay, value]);
+  return (
+    <SearchInput
+      {...props}
+      value={draft}
+      onChange={(event) =>
+        setDraftState({ source: value, value: event.target.value })
+      }
+      onKeyDown={(event) => {
+        props.onKeyDown?.(event);
+        if (event.key === 'Enter') callback.current?.(draft);
+      }}
+    />
+  );
+}
+
+export function FilterChip({ label, value, onRemove }) {
+  return (
+    <span className="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-primary/15 bg-primary-soft px-2.5 text-xs text-primary">
+      <span className="font-medium">{label}:</span>
+      <span>{value}</span>
+      <button
+        aria-label={`Remove ${label} filter`}
+        className="grid h-4 w-4 place-items-center rounded-full hover:bg-primary/10"
+        onClick={onRemove}
+        type="button"
+      >
+        <X size={12} aria-hidden="true" />
+      </button>
+    </span>
+  );
+}
+
+const buttonBase =
+  'inline-flex min-h-10 items-center justify-center gap-2 rounded-[10px] border px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-55';
+export function Button({
+  variant = 'primary',
+  className = '',
+  icon: Icon,
+  iconPosition = 'left',
+  children,
+  loading = false,
+  ...props
+}) {
+  const label =
+    typeof children === 'string' ? children.trim().toLowerCase() : '';
+  const inferredIcon = /^(add|new|create|assign|generate)\b/.test(label)
+    ? Plus
+    : /^save\b|^update\b/.test(label)
+      ? Save
+      : /^edit\b/.test(label)
+        ? Pencil
+        : /^archive\b|^delete\b|^remove\b|^deactivate\b/.test(label)
+          ? Trash2
+          : /^upload\b/.test(label)
+            ? Upload
+            : /^download\b|^export\b/.test(label)
+              ? Download
+              : /^sign out\b/.test(label)
+                ? LogOut
+                : /^reactivate\b|^refresh\b/.test(label)
+                  ? RefreshCw
+                  : /^approve\b|^mark.*read\b|^confirm\b/.test(label)
+                    ? Check
+                    : /^reject\b|^cancel\b|^close\b/.test(label)
+                      ? X
+                      : /^previous\b/.test(label)
+                        ? ChevronLeft
+                        : /^next\b/.test(label)
+                          ? ChevronRight
+                          : /^view\b|^preview\b/.test(label)
+                            ? Eye
+                            : undefined;
+  const variants = {
+    primary: 'border-transparent bg-primary text-white hover:bg-primary-hover',
+    secondary: 'border-border bg-white text-text-primary hover:bg-slate-50',
+    danger: 'border-transparent bg-danger text-white hover:bg-red-700',
+    ghost:
+      'border-transparent bg-transparent text-text-secondary hover:bg-slate-100 hover:text-text-primary',
+    quiet:
+      'border-transparent bg-transparent text-text-secondary hover:bg-slate-100 hover:text-text-primary',
+  };
+  const Leading = loading ? LoaderCircle : (Icon ?? inferredIcon ?? ArrowRight);
+  return (
+    <button
+      className={`${buttonBase} ${variants[variant] ?? variants.primary} ${className}`}
+      {...props}
+    >
+      {iconPosition === 'left' && Leading && (
+        <Leading
+          aria-hidden="true"
+          className={loading ? 'animate-spin' : ''}
+          size={16}
+        />
+      )}
+      {children}
+      {iconPosition === 'right' && Icon && (
+        <Icon aria-hidden="true" size={16} />
+      )}
+    </button>
+  );
+}
+
+const inputClass =
+  'min-h-10 w-full rounded-[10px] border border-border bg-white px-3 py-2 text-sm text-text-primary placeholder:text-muted shadow-sm transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:bg-slate-50 disabled:opacity-70';
+export const Input = forwardRef(function Input(
+  { className = '', type, ...props },
+  ref,
+) {
+  const classes =
+    type === 'checkbox'
+      ? 'h-4 w-4 rounded border-border accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+      : inputClass;
+  return (
+    <input
+      ref={ref}
+      className={`${classes} ${className}`}
+      type={type}
+      {...props}
+    />
+  );
+});
+export function Select({ className = '', ...props }) {
+  const {
+    children,
+    name,
+    id,
+    value,
+    defaultValue,
+    onChange,
+    multiple = false,
+    disabled = false,
+    required = false,
+    searchable,
+    filterLabel,
+    compact = false,
+    loading = false,
+    loadingLabel = 'Loading options…',
+    emptyLabel = 'No options available',
+    noResultsLabel = 'No matching options',
+    clearable = false,
+    clearLabel = 'Clear selection',
+    'aria-label': ariaLabel,
+    ...buttonProps
+  } = props;
+  const options = Children.toArray(children)
+    .filter((child) => isValidElement(child) && child.type === 'option')
+    .map((child) => ({
+      value: String(child.props.value ?? child.props.children ?? ''),
+      label:
+        typeof child.props.children === 'string' ||
+        typeof child.props.children === 'number'
+          ? String(child.props.children)
+          : 'Option',
+      disabled: child.props.disabled,
+    }));
+  const controlled = value !== undefined;
+  const [internalValue, setInternalValue] = useState(
+    defaultValue ?? (multiple ? [] : ''),
+  );
+  const selectedValue = controlled ? value : internalValue;
+  const selectedValues = multiple
+    ? (Array.isArray(selectedValue) ? selectedValue : [selectedValue]).map(
+        String,
+      )
+    : [String(selectedValue ?? '')];
+  const selectedOptions = options.filter((option) =>
+    selectedValues.includes(option.value),
+  );
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const searchRef = useRef(null);
+  const selectRef = useRef(null);
+  const listboxId = useId();
+  const filteredOptions = options.filter((option) =>
+    option.label.toLowerCase().includes(query.toLowerCase()),
+  );
+  const showSearch = searchable ?? options.length > 8;
+  const placeholder =
+    options.find((option) => option.value === '')?.label ?? 'Select an option';
+
+  useEffect(() => {
+    if (open && showSearch) searchRef.current?.focus();
+  }, [open, showSearch]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOutside = (event) => {
+      if (!selectRef.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [open]);
+
+  function selectOption(option) {
+    if (option.disabled) return;
+    let next;
+    if (multiple) {
+      next = selectedValues.includes(option.value)
+        ? selectedValues.filter((item) => item !== option.value)
+        : [...selectedValues, option.value];
+    } else {
+      next = option.value;
+      setOpen(false);
+      setQuery('');
+    }
+    if (!controlled) setInternalValue(next);
+    onChange?.({ target: { name, value: next } });
+  }
+
+  function handleKeyDown(event) {
+    buttonProps.onKeyDown?.(event);
+    if (event.defaultPrevented) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setOpen(true);
+      setActiveIndex((index) =>
+        Math.min(
+          Math.max(0, filteredOptions.length - 1),
+          Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)),
+        ),
+      );
+    } else if (event.key === 'Escape') {
+      setOpen(false);
+      setQuery('');
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!open) setOpen(true);
+      else if (filteredOptions[activeIndex])
+        selectOption(filteredOptions[activeIndex]);
+    }
+  }
+
+  return (
+    <div className="relative min-w-0" ref={selectRef}>
+      <select
+        aria-hidden="true"
+        className="pointer-events-none absolute h-px w-px opacity-0"
+        disabled={disabled}
+        form={buttonProps.form}
+        multiple={multiple}
+        name={name}
+        onChange={() => {}}
+        required={required}
+        tabIndex={-1}
+        value={multiple ? selectedValues : selectedValues[0]}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      <button
+        {...buttonProps}
+        aria-label={ariaLabel}
+        aria-required={required || undefined}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        aria-busy={loading || undefined}
+        className={`${inputClass} flex items-center justify-between gap-2 text-left text-[13px] shadow-none ${compact ? 'min-h-9 py-1.5' : 'min-h-10'} ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'} ${className}`}
+        disabled={disabled}
+        id={id}
+        onClick={() => !disabled && setOpen((current) => !current)}
+        onKeyDown={handleKeyDown}
+        role="combobox"
+        type="button"
+      >
+        <span className="truncate">
+          {filterLabel && <span className="text-muted">{filterLabel}: </span>}
+          {multiple
+            ? selectedOptions.length
+              ? `${selectedOptions.length} selected`
+              : placeholder
+            : (selectedOptions[0]?.label ?? placeholder)}
+        </span>
+        <ChevronDown
+          size={15}
+          className="shrink-0 text-muted"
+          aria-hidden="true"
+        />
+      </button>
+      {open && (
+        <div className="absolute left-0 top-[calc(100%+4px)] z-30 w-full min-w-48 overflow-hidden rounded-xl border border-border bg-white shadow-xl">
+          {showSearch && (
+            <div className="border-b border-border p-2">
+              <Input
+                ref={searchRef}
+                aria-label="Search options"
+                className="min-h-8 text-xs"
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setOpen(false);
+                    setQuery('');
+                  }
+                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setActiveIndex((index) =>
+                      Math.min(
+                        Math.max(0, filteredOptions.length - 1),
+                        Math.max(
+                          0,
+                          index + (event.key === 'ArrowDown' ? 1 : -1),
+                        ),
+                      ),
+                    );
+                  }
+                  if (event.key === 'Home' && filteredOptions.length)
+                    setActiveIndex(0);
+                  if (event.key === 'End' && filteredOptions.length)
+                    setActiveIndex(filteredOptions.length - 1);
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    if (filteredOptions[activeIndex])
+                      selectOption(filteredOptions[activeIndex]);
+                  }
+                }}
+                placeholder="Search options"
+                value={query}
+                aria-controls={listboxId}
+                aria-activedescendant={
+                  filteredOptions[activeIndex]
+                    ? `${listboxId}-option-${activeIndex}`
+                    : undefined
+                }
+              />
+            </div>
+          )}
+          <ul
+            id={listboxId}
+            aria-label={ariaLabel ?? 'Options'}
+            aria-multiselectable={multiple || undefined}
+            className="m-0 max-h-64 list-none overflow-y-auto p-1"
+            role="listbox"
+            aria-busy={loading || undefined}
+          >
+            {loading ? (
+              <li className="px-3 py-3 text-xs text-muted" role="none">
+                <span role="status">{loadingLabel}</span>
+              </li>
+            ) : !options.length ? (
+              <li className="px-3 py-3 text-xs text-muted" role="none">
+                <span role="status">{emptyLabel}</span>
+              </li>
+            ) : !filteredOptions.length ? (
+              <li className="px-3 py-3 text-xs text-muted" role="none">
+                <span role="status">{noResultsLabel}</span>
+              </li>
+            ) : (
+              filteredOptions.map((option, index) => {
+                const selected = selectedValues.includes(option.value);
+                return (
+                  <li key={option.value} role="none">
+                    <button
+                      id={`${listboxId}-option-${index}`}
+                      aria-selected={selected}
+                      role="option"
+                      className={`flex min-h-9 w-full items-center justify-between gap-3 rounded-lg px-2.5 text-left text-sm transition-colors ${selected ? 'bg-primary-soft text-primary' : 'text-text-primary hover:bg-page'} ${index === activeIndex ? 'ring-1 ring-primary/30' : ''}`}
+                      disabled={option.disabled}
+                      onClick={() => selectOption(option)}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      type="button"
+                    >
+                      <span className="truncate">{option.label}</span>
+                      {selected && <Check size={15} aria-hidden="true" />}
+                    </button>
+                  </li>
+                );
+              })
+            )}
+          </ul>
+          {clearable && selectedValues.some(Boolean) && (
+            <div className="border-t border-border p-1">
+              <button
+                className="min-h-9 w-full rounded-lg px-2.5 text-left text-xs font-medium text-text-secondary hover:bg-page hover:text-text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                onClick={() => selectOption({ value: '', label: placeholder })}
+                type="button"
+              >
+                {clearLabel}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Combobox(props) {
+  return <Select searchable {...props} />;
+}
+
+export function MultiSelect(props) {
+  return <Select multiple searchable {...props} />;
+}
+
+export function FilterSelect({ label, ...props }) {
+  return (
+    <Select
+      {...props}
+      aria-label={label + ' filter'}
+      compact
+      filterLabel={label}
+    />
+  );
+}
+export function Textarea({ className = '', ...props }) {
+  return (
+    <textarea
+      className={`${inputClass} min-h-24 resize-y ${className}`}
+      {...props}
+    />
+  );
+}
+
+export function Modal({ title, open, onClose, children, footer }) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div
+      className="fixed inset-0 z-40 grid place-items-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
+    >
+      <section
+        aria-label={title}
+        aria-modal="true"
+        className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl sm:p-6"
+        role="dialog"
+      >
+        <header className="mb-5 flex items-start justify-between gap-4">
+          <h2 className="text-xl font-semibold">{title}</h2>
+          <Button
+            aria-label="Close"
+            icon={X}
+            onClick={onClose}
+            type="button"
+            variant="ghost"
+            className="min-h-9 px-2"
+          />
+        </header>
+        {children}
+        {footer && (
+          <footer className="mt-5 flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+            {footer}
+          </footer>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function SideDrawer({
+  title,
+  open,
+  onClose,
+  children,
+  footer,
+  width = 'max-w-2xl',
+}) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div
+      className="fixed inset-0 z-40 flex justify-end bg-slate-950/35 backdrop-blur-[1px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
+    >
+      <section
+        aria-label={title}
+        aria-modal="true"
+        className={`flex h-full w-full ${width} flex-col border-l border-border bg-card shadow-2xl`}
+        role="dialog"
+      >
+        <header className="sticky top-0 z-10 flex min-h-16 items-center justify-between gap-4 border-b border-border bg-white px-5 py-3 sm:px-6">
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <Button
+            aria-label="Close"
+            icon={X}
+            onClick={onClose}
+            type="button"
+            variant="ghost"
+            className="min-h-9 px-2"
+          />
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+          {children}
+        </div>
+        {footer && (
+          <footer className="sticky bottom-0 border-t border-border bg-white px-5 py-3.5 sm:px-6">
+            {footer}
+          </footer>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function Table({ children, className = '', ...props }) {
+  const { density = 'comfortable', ...tableProps } = props;
+  return (
+    <div className="w-full overflow-x-auto rounded-2xl border border-border bg-card">
+      <table
+        className={`w-full min-w-[560px] border-collapse text-left ${density === 'comfortable' ? 'text-sm [&_td]:px-4 [&_td]:py-3 [&_th]:px-4 [&_th]:py-3' : 'text-[13px] [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2.5'} ${className}`}
+        {...tableProps}
+      >
+        {children}
+      </table>
+    </div>
+  );
+}
+
+export function TableDensityToggle({ value, onChange }) {
+  return (
+    <div
+      className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-slate-50 p-0.5"
+      role="group"
+      aria-label="Table density"
+    >
+      {['compact', 'comfortable'].map((density) => (
+        <button
+          key={density}
+          aria-pressed={value === density}
+          className={`rounded-md px-2 py-1 text-[11px] capitalize transition-colors ${value === density ? 'bg-white font-medium text-text-primary shadow-sm' : 'text-muted hover:text-text-primary'}`}
+          onClick={() => onChange(density)}
+          type="button"
+        >
+          {density}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Tabs({ tabs, value, onChange, label = 'Sections' }) {
+  return (
+    <div
+      aria-label={label}
+      className="flex gap-1 overflow-x-auto border-b border-border"
+      role="group"
+    >
+      {tabs.map((tab) => (
+        <Button
+          aria-pressed={value === tab.value}
+          className="shrink-0 rounded-none border-b-2 border-transparent px-3 aria-pressed:border-primary aria-pressed:bg-transparent aria-pressed:text-primary"
+          key={tab.value}
+          onClick={() => onChange(tab.value)}
+          type="button"
+          variant="ghost"
+        >
+          {tab.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+export function Badge({ children, tone = 'neutral' }) {
+  const tones = {
+    neutral: 'bg-slate-100 text-slate-700',
+    success: 'bg-success-soft text-success-ink',
+    danger: 'bg-danger-soft text-danger-ink',
+    warning: 'bg-warning-soft text-warning-ink',
+    info: 'bg-info-soft text-sky-800',
+    primary: 'bg-primary-soft text-primary',
+  };
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${tones[tone] ?? tones.neutral}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function Card({
+  children,
+  className = '',
+  title,
+  icon: Icon,
+  action,
+  footer,
+  variant = 'default',
+  ...props
+}) {
+  const variantClass =
+    {
+      default: '',
+      stat: 'min-h-[136px] p-4 sm:p-5',
+      stretch: 'flex h-full flex-col',
+      list: '',
+      empty: 'border-dashed',
+    }[variant] ?? '';
+  const hasHeader = Boolean(title || Icon || action);
+  return (
+    <section
+      className={`rounded-2xl border border-border bg-card shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${variantClass} ${className}`}
+      {...props}
+    >
+      {hasHeader && (
+        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {Icon && (
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary">
+                <Icon size={17} aria-hidden="true" />
+              </span>
+            )}
+            {title && <h2>{title}</h2>}
+          </div>
+          {action}
+        </header>
+      )}
+      <div
+        className={`${variant === 'stat' ? 'p-0' : 'p-4 sm:p-5'} ${variant === 'stretch' ? 'flex-1' : ''}`}
+      >
+        {children}
+      </div>
+      {footer && (
+        <footer className="border-t border-border px-4 py-3.5 sm:px-5">
+          {footer}
+        </footer>
+      )}
+    </section>
+  );
+}
+
+export function StatCard({
+  label,
+  value,
+  icon: Icon = Info,
+  tone = 'primary',
+  note,
+}) {
+  const tones = {
+    primary: 'bg-primary-soft text-primary',
+    teal: 'bg-teal-soft text-teal',
+    success: 'bg-success-soft text-success',
+    warning: 'bg-warning-soft text-warning',
+    info: 'bg-info-soft text-info',
+    danger: 'bg-danger-soft text-danger',
+    purple: 'bg-purple-100 text-purple-700',
+  };
+  return (
+    <Card variant="stat" className="h-full">
+      <div className="grid min-h-full min-w-0 content-start gap-2.5">
+        <div className="flex min-h-10 items-start justify-between gap-2.5">
+          <p className="min-w-0 pt-1 text-sm font-medium leading-5 text-text-secondary">
+            {label}
+          </p>
+          <span
+            className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${tones[tone] ?? tones.primary}`}
+          >
+            <Icon size={19} aria-hidden="true" />
+          </span>
+        </div>
+        <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-text-primary">
+          {value}
+        </p>
+        {note && <p className="mt-1 text-xs text-muted">{note}</p>}
+      </div>
+    </Card>
+  );
+}
+
+export function Alert({ children, tone = 'info', role }) {
+  const styles = {
+    info: 'border-info/20 bg-info-soft text-sky-900',
+    error: 'border-danger/20 bg-danger-soft text-danger-ink',
+    warning: 'border-warning/20 bg-warning-soft text-warning-ink',
+    success: 'border-success/20 bg-success-soft text-success-ink',
+  };
+  const Icon =
+    tone === 'error' ? AlertCircle : tone === 'success' ? Check : Info;
+  return (
+    <p
+      className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm ${styles[tone] ?? styles.info}`}
+      role={role ?? (tone === 'error' ? 'alert' : 'status')}
+    >
+      <Icon className="mt-0.5 shrink-0" size={16} aria-hidden="true" />
+      {children}
+    </p>
+  );
+}
+
+export function Pagination({ page, pages, onPageChange, label = 'Pages' }) {
+  return (
+    <nav aria-label={label} className="flex flex-wrap items-center gap-2">
+      <Button
+        disabled={page <= 1}
+        icon={ChevronLeft}
+        onClick={() => onPageChange(page - 1)}
+        type="button"
+        variant="secondary"
+      >
+        Previous
+      </Button>
+      <span className="px-2 text-sm text-text-secondary">
+        Page {page} of {pages}
+      </span>
+      <Button
+        disabled={page >= pages}
+        icon={ChevronRight}
+        iconPosition="right"
+        onClick={() => onPageChange(page + 1)}
+        type="button"
+        variant="secondary"
+      >
+        Next
+      </Button>
+    </nav>
+  );
+}
+
+export function Skeleton({ className = 'h-4 w-full' }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`block animate-pulse rounded-lg bg-slate-200 ${className}`}
+    />
+  );
+}
+
+export function Toast({ message, tone = 'success', onClose }) {
+  if (!message) return null;
+  return (
+    <div className="fixed bottom-4 right-4 z-50 max-w-sm">
+      <Alert tone={tone}>
+        {message}
+        <button
+          aria-label="Dismiss notification"
+          className="ml-3 underline"
+          onClick={onClose}
+          type="button"
+        >
+          Dismiss
+        </button>
+      </Alert>
+    </div>
+  );
+}
+
+const confirmationEvent = 'portal:confirm';
+export function requestConfirmation({
+  title = 'Please confirm',
+  message,
+  confirmLabel = 'Continue',
+  danger = false,
+}) {
+  return new Promise((resolve) =>
+    window.dispatchEvent(
+      new CustomEvent(confirmationEvent, {
+        detail: { title, message, confirmLabel, danger, resolve },
+      }),
+    ),
+  );
+}
+
+export function ConfirmationHost() {
+  const [confirmation, setConfirmation] = useState(null);
+  useEffect(() => {
+    const handle = (event) => setConfirmation(event.detail);
+    window.addEventListener(confirmationEvent, handle);
+    return () => window.removeEventListener(confirmationEvent, handle);
+  }, []);
+  const close = (accepted) => {
+    confirmation?.resolve(accepted);
+    setConfirmation(null);
+  };
+  return (
+    <Modal
+      title={confirmation?.title}
+      open={!!confirmation}
+      onClose={() => close(false)}
+      footer={
+        <>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => close(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant={confirmation?.danger ? 'danger' : 'primary'}
+            icon={confirmation?.danger ? Trash2 : Check}
+            onClick={() => close(true)}
+          >
+            {confirmation?.confirmLabel ?? 'Continue'}
+          </Button>
+        </>
+      }
+    >
+      {confirmation && (
+        <p className="text-sm text-text-secondary">{confirmation.message}</p>
+      )}
+    </Modal>
+  );
+}
