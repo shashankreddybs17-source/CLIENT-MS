@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, objectId, publicRecord, read } from '../../http.js';
 import { requirePermission } from '../../security/authorization.js';
+import { grants } from '../../security/permissions.js';
 import { audit } from '../../security/audit.js';
 import {
   active,
@@ -22,6 +23,7 @@ const trackedWorkFields = [
   'name',
   'description',
   'performedAt',
+  'hours',
   'units',
   'status',
   'evidenceIds',
@@ -128,8 +130,9 @@ export async function verifyWorkChain(db, record) {
   const latest = versions.at(-1);
   if (
     latest &&
-    JSON.stringify(canonical(latest.after)) !==
-      JSON.stringify(snapshotWork(record))
+    JSON.stringify(
+      canonical({ ...latest.after, hours: latest.after?.hours ?? null }),
+    ) !== JSON.stringify(snapshotWork(record))
   )
     return {
       intact: false,
@@ -542,6 +545,208 @@ export async function enqueueScorecardJobs(db, now = new Date()) {
 
 export function workTrackerRoutes(db) {
   const router = Router();
+  router.get(
+    '/work-tracker/overview',
+    requirePermission(db, 'work', 'view'),
+    async (request, response) => {
+      const filter = read(
+        z.strictObject({
+          clientId: objectId.optional(),
+          projectId: objectId.optional(),
+        }),
+        request.query,
+      );
+      let clientId = filter.clientId;
+      if (filter.projectId) {
+        const project = await db
+          .collection('projects')
+          .findOne(
+            { _id: filter.projectId, archivedAt: null },
+            { projection: { clientId: 1 } },
+          );
+        if (!project)
+          throw new HttpError(403, 'Scope is not available.', 'FORBIDDEN');
+        clientId ??= project.clientId;
+      }
+      if (clientId || filter.projectId)
+        await assertScope(db, request, 'work', 'view', {
+          clientId,
+          projectId: filter.projectId ?? null,
+        });
+      const scopeFilter = {
+        ...(clientId && { clientId }),
+        ...(filter.projectId && { projectId: filter.projectId }),
+      };
+      const now = new Date();
+      const periodScope = await recordQuery(db, request.auth, 'work', 'view', {
+        ...scopeFilter,
+        periodStart: { $lte: now },
+        periodEnd: { $gt: now },
+      });
+      const currentPeriods = await db
+        .collection('serviceSchedulePeriods')
+        .find(periodScope)
+        .sort({ periodStart: 1, _id: 1 })
+        .limit(1001)
+        .toArray();
+      const visibleCurrentPeriods = currentPeriods.slice(0, 1000);
+      const periodPairs = visibleCurrentPeriods.map((period) => ({
+        serviceId: period.serviceId,
+        deliverableId: period.deliverableId,
+        periodKey: period.periodKey,
+      }));
+      let scheduled = 0;
+      let completed = 0;
+      let pending = 0;
+      let overdue = 0;
+      if (periodPairs.length) {
+        const slotScope = await recordQuery(db, request.auth, 'work', 'view', {
+          status: { $in: ['pending', 'completed'] },
+        });
+        slotScope.$and = [...(slotScope.$and ?? []), { $or: periodPairs }];
+        const slots = db.collection('serviceScheduleSlots');
+        [scheduled, completed, pending, overdue] = await Promise.all([
+          slots.countDocuments(slotScope),
+          slots.countDocuments({ ...slotScope, status: 'completed' }),
+          slots.countDocuments({ ...slotScope, status: 'pending' }),
+          slots.countDocuments({
+            ...slotScope,
+            status: 'pending',
+            dueAt: { $lt: now },
+          }),
+        ]);
+      }
+
+      const workScope = await recordQuery(
+        db,
+        request.auth,
+        'work',
+        'view',
+        scopeFilter,
+      );
+      const work = db.collection('work');
+      const [workEntries, extraWork] = await Promise.all([
+        work.countDocuments(workScope),
+        work.countDocuments({ ...workScope, extraWork: true }),
+      ]);
+      let awaitingReview = null;
+      if (
+        grants(request.auth.role, 'approvals', 'view') &&
+        grants(request.auth.role, 'work', 'view')
+      ) {
+        const approvalScope = await recordQuery(
+          db,
+          request.auth,
+          'approvals',
+          'view',
+          {
+            ...scopeFilter,
+            workId: { $ne: null },
+            stage: { $in: ['pending_internal', 'pending_client'] },
+          },
+        );
+        awaitingReview = await db
+          .collection('approvals')
+          .countDocuments(approvalScope);
+      }
+
+      const monthStart = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1),
+      );
+      const nextMonth = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+      );
+      const seriesScope = await recordQuery(db, request.auth, 'work', 'view', {
+        ...scopeFilter,
+        periodStart: { $gte: monthStart, $lt: nextMonth },
+      });
+      const periodRows = await db
+        .collection('serviceSchedulePeriods')
+        .find(seriesScope)
+        .sort({ periodStart: 1, _id: 1 })
+        .limit(1001)
+        .toArray();
+      const visibleSeriesPeriods = periodRows.slice(0, 1000);
+      const periodKeys = [
+        ...new Set(visibleSeriesPeriods.map(({ periodKey }) => periodKey)),
+      ];
+      const seriesPairs = visibleSeriesPeriods.map((period) => ({
+        serviceId: period.serviceId,
+        serviceDeliverableId: period.deliverableId,
+        servicePeriodKey: period.periodKey,
+      }));
+      const deliveredByPeriod = new Map();
+      if (seriesPairs.length) {
+        const seriesWorkScope = await recordQuery(
+          db,
+          request.auth,
+          'work',
+          'view',
+          { status: { $in: ['delivered', null] } },
+        );
+        seriesWorkScope.$and = [
+          ...(seriesWorkScope.$and ?? []),
+          { servicePeriodKey: { $in: periodKeys } },
+          { $or: seriesPairs },
+        ];
+        const deliveries = await work
+          .aggregate([
+            { $match: seriesWorkScope },
+            {
+              $group: {
+                _id: {
+                  serviceId: '$serviceId',
+                  deliverableId: '$serviceDeliverableId',
+                  periodKey: '$servicePeriodKey',
+                },
+                units: { $sum: '$units' },
+              },
+            },
+          ])
+          .toArray();
+        for (const item of deliveries) {
+          const key = `${item._id.serviceId}:${item._id.deliverableId}:${item._id.periodKey}`;
+          deliveredByPeriod.set(key, item.units);
+        }
+      }
+      const monthMap = new Map();
+      for (let offset = 0; offset < 6; offset += 1) {
+        const date = new Date(
+          Date.UTC(
+            monthStart.getUTCFullYear(),
+            monthStart.getUTCMonth() + offset,
+            1,
+          ),
+        );
+        const key = date.toISOString().slice(0, 7);
+        monthMap.set(key, { month: key, planned: 0, completed: 0 });
+      }
+      for (const period of visibleSeriesPeriods) {
+        const month = period.periodStart.toISOString().slice(0, 7);
+        const item = monthMap.get(month);
+        if (!item) continue;
+        item.planned += period.target ?? 0;
+        const key = `${period.serviceId}:${period.deliverableId}:${period.periodKey}`;
+        item.completed += deliveredByPeriod.get(key) ?? 0;
+      }
+      response.json({
+        counts: {
+          scheduled,
+          completed,
+          pending,
+          overdue,
+          completionPercent:
+            scheduled > 0 ? Math.round((completed / scheduled) * 100) : null,
+          awaitingReview,
+          workEntries,
+          extraWork,
+        },
+        deliveryPerformance: [...monthMap.values()],
+        capped: currentPeriods.length > 1000 || periodRows.length > 1000,
+        asOf: now,
+      });
+    },
+  );
   router.get(
     '/work-tracker/categories',
     requirePermission(db, 'work', 'view'),

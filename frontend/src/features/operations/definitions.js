@@ -339,3 +339,16 @@ export const fileFields = [
   field('category', 'Category'),
   field('tags', 'Tags (comma separated)', 'tags'),
 ];
+export const documentFields = [
+  ...fileFields,
+  choose(
+    'status',
+    'Document status',
+    ['draft', 'under_review', 'approved', 'expired'],
+    'draft',
+  ),
+  field('effectiveDate', 'Effective date', 'date'),
+  field('expiryDate', 'Expiry date', 'date'),
+  field('reviewDate', 'Review date', 'date'),
+  field('internalNotes', 'Internal notes', 'textarea', { maxLength: 4000 }),
+];

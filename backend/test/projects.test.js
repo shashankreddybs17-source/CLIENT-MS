@@ -114,6 +114,49 @@ afterAll(async () => {
   await mongo?.stop();
 });
 
+it('returns portfolio totals beyond directory page limits and scopes staff counts', async () => {
+  const beforeAdmin = (await admin.get('/api/projects/portfolio').expect(200))
+    .body;
+  const beforeStaff = (await editor.get('/api/projects/portfolio').expect(200))
+    .body;
+  const { id: clientId } = await client('Portfolio Counts Client');
+  const created = [];
+  for (let index = 0; index < 12; index += 1) {
+    const record = await project(clientId, `Portfolio project ${index}`, {
+      status: index % 2 ? 'planned' : 'active',
+      ...(index === 0 && { dueAt: past }),
+    });
+    created.push(record);
+  }
+  await assign(editorId, clientId);
+  for (const record of created.slice(0, 9))
+    await assign(editorId, clientId, record.id);
+
+  const adminCounts = (await admin.get('/api/projects/portfolio').expect(200))
+    .body;
+  expect(adminCounts.total - beforeAdmin.total).toBe(12);
+  expect(adminCounts.active - beforeAdmin.active).toBe(6);
+  expect(adminCounts.planned - beforeAdmin.planned).toBe(6);
+  expect(adminCounts.overdue - beforeAdmin.overdue).toBe(1);
+
+  const staffCounts = (await editor.get('/api/projects/portfolio').expect(200))
+    .body;
+  expect(staffCounts.total - beforeStaff.total).toBe(9);
+  expect(staffCounts.active - beforeStaff.active).toBe(5);
+  expect(staffCounts.planned - beforeStaff.planned).toBe(4);
+  expect(staffCounts.atRisk).toBeNull();
+  await editor
+    .get('/api/projects/directory')
+    .query({ page: 1, pageSize: 8 })
+    .expect(200)
+    .expect(({ body }) => expect(body.total).toBeGreaterThan(8));
+  const projectIds = created.map(({ id }) => new ObjectId(id));
+  await db
+    .collection('assignments')
+    .deleteMany({ projectId: { $in: projectIds } });
+  await db.collection('projects').deleteMany({ _id: { $in: projectIds } });
+});
+
 it('requires both client and project assignments and audits indistinguishable 403 responses', async () => {
   const { id: clientId } = await client('Scope Client');
   const assigned = await project(clientId, 'Scope Assigned');

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HttpError, name, objectId } from '../../http.js';
-import { description, instant } from '../operations/schemas.js';
+import { description, instant, nullableId } from '../operations/schemas.js';
 
 export const projectStates = [
   'planned',
@@ -34,6 +34,9 @@ const fields = {
   startsAt: start,
   dueAt: due,
   internalNotes: notes,
+  serviceId: nullableId,
+  managerId: nullableId,
+  goals: z.array(z.string().trim().min(1).max(300)).max(20),
 };
 const options = z.strictObject({
   ...fields,
@@ -114,6 +117,9 @@ export function itemView(item, project, now, showService = false) {
     dueAt: item.dueAt ?? null,
     status: item.status,
     overdue: isOverdue(item, now),
+    daysUntil: item.dueAt
+      ? Math.ceil((new Date(item.dueAt).getTime() - now.getTime()) / 86_400_000)
+      : null,
     shared: item.shared === true,
     ...(item.dependsOnIds && {
       dependsOn: item.dependsOnIds.flatMap((dependencyId) => {
@@ -161,6 +167,9 @@ export function summary(project, now = new Date()) {
     name: item.name,
     dueAt: item.dueAt ?? null,
     overdue: isOverdue(item, now),
+    daysUntil: item.dueAt
+      ? Math.ceil((new Date(item.dueAt).getTime() - now.getTime()) / 86_400_000)
+      : null,
   });
   return {
     completed,

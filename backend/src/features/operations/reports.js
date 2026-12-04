@@ -17,6 +17,7 @@ import {
   scopeFilters,
 } from './scope.js';
 import { frequency } from './schemas.js';
+import { summary as projectSummary } from '../projects/model.js';
 
 const day = 86400000;
 const input = z.strictObject({
@@ -63,7 +64,7 @@ export function countTargetWindows(from, through, service) {
   return periods;
 }
 
-async function calculate(db, report) {
+async function calculate(db, report, auth) {
   const { from, through } = report;
   const start = new Date(from);
   const end = new Date(new Date(through).getTime() + day);
@@ -77,17 +78,34 @@ async function calculate(db, report) {
   const [services, work] = await Promise.all([
     db
       .collection('services')
-      .find({ ...scope, ...active })
+      .find(
+        await recordQuery(db, auth, 'services', 'view', {
+          ...scope,
+          ...active,
+        }),
+      )
       .sort({ name: 1 })
       .toArray(),
     db
       .collection('work')
-      .find({ ...scope, ...active, performedAt: { $gte: start, $lt: end } })
+      .find(
+        await recordQuery(db, auth, 'work', 'view', {
+          ...scope,
+          ...active,
+          performedAt: { $gte: start, $lt: end },
+        }),
+      )
       .toArray(),
   ]);
   const reviews = await db
     .collection('approvals')
-    .find({ ...scope, ...active, workId: { $in: work.map(({ _id }) => _id) } })
+    .find(
+      await recordQuery(db, auth, 'approvals', 'view', {
+        ...scope,
+        ...active,
+        workId: { $in: work.map(({ _id }) => _id) },
+      }),
+    )
     .toArray();
   const reviewStages = new Map(
     reviews.map(({ workId, stage }) => [String(workId), stage]),
@@ -238,6 +256,191 @@ export function reportRoutes(db) {
       .toArray();
     response.json(cleanRecords(records));
   });
+  router.get('/analytics', permit('view'), async (request, response) => {
+    const filters = read(
+      scopeFilters.extend({
+        from: z.iso.date(),
+        through: z.iso.date(),
+      }),
+      request.query,
+    );
+    const start = new Date(filters.from + 'T00:00:00.000Z');
+    const end = new Date(
+      new Date(filters.through + 'T00:00:00.000Z').getTime() + day,
+    );
+    if (start >= end || end - start > 366 * day)
+      throw new HttpError(
+        400,
+        'Choose an analytics range of up to 366 days.',
+        'INVALID_RANGE',
+      );
+    const scope = {
+      ...(filters.clientId && { clientId: filters.clientId }),
+      ...(filters.projectId && { projectId: filters.projectId }),
+    };
+    const [clients, projects, tasks, approvals] = await Promise.all([
+      db
+        .collection('clients')
+        .find(
+          await recordQuery(db, request.auth, 'clients', 'view', {
+            ...scope,
+          }),
+        )
+        .toArray(),
+      db
+        .collection('projects')
+        .find(
+          await recordQuery(db, request.auth, 'projects', 'view', { ...scope }),
+        )
+        .toArray(),
+      db
+        .collection('tasks')
+        .find(
+          await recordQuery(db, request.auth, 'tasks', 'view', {
+            ...scope,
+            archivedAt: null,
+            $or: [
+              { dueAt: { $gte: start, $lt: end } },
+              { createdAt: { $gte: start, $lt: end } },
+            ],
+          }),
+        )
+        .toArray(),
+      db
+        .collection('approvals')
+        .find(
+          await recordQuery(db, request.auth, 'approvals', 'view', {
+            ...scope,
+            archivedAt: null,
+            createdAt: { $gte: start, $lt: end },
+          }),
+        )
+        .toArray(),
+    ]);
+    const delivery = await calculate(
+      db,
+      { ...scope, from: filters.from, through: filters.through },
+      request.auth,
+    );
+    const projectStatus = Object.fromEntries(
+      ['planned', 'active', 'on_hold', 'completed', 'cancelled'].map(
+        (status) => [
+          status,
+          projects.filter((project) => project.status === status).length,
+        ],
+      ),
+    );
+    const projectProgress = projects
+      .map((project) => ({
+        name: project.name,
+        status: project.status,
+        progress: projectSummary(project).percent,
+      }))
+      .sort((a, b) => b.progress - a.progress || a.name.localeCompare(b.name))
+      .slice(0, 10);
+    const taskStatus = Object.fromEntries(
+      ['todo', 'in_progress', 'blocked', 'done'].map((status) => [
+        status,
+        tasks.filter((task) => task.status === status).length,
+      ]),
+    );
+    const approvalStatus = Object.fromEntries(
+      [
+        'pending_internal',
+        'pending_client',
+        'changes_requested',
+        'approved',
+        'rejected',
+      ].map((status) => [
+        status,
+        approvals.filter((approval) => approval.stage === status).length,
+      ]),
+    );
+    const turnaroundDays = approvals.flatMap((approval) => {
+      const completed = [...(approval.history ?? [])]
+        .reverse()
+        .find(
+          (item) =>
+            ['client_approved', 'approve_internal'].includes(item.action) &&
+            ['approved', 'pending_client'].includes(approval.stage),
+        );
+      const createdAt = new Date(approval.createdAt).getTime();
+      const completedAt = completed ? new Date(completed.at).getTime() : NaN;
+      return Number.isFinite(completedAt) && completedAt >= createdAt
+        ? [(completedAt - createdAt) / day]
+        : [];
+    });
+    const lateTasks = tasks.filter(
+      (task) =>
+        task.status !== 'done' &&
+        task.dueAt &&
+        new Date(task.dueAt) < new Date(),
+    ).length;
+    const assigneeIds = [
+      ...new Map(
+        tasks
+          .filter((task) => task.assigneeId)
+          .map((task) => [String(task.assigneeId), task.assigneeId]),
+      ).values(),
+    ];
+    const teamMembers = assigneeIds.length
+      ? await db
+          .collection('users')
+          .find(
+            { _id: { $in: assigneeIds }, status: 'active' },
+            { projection: { name: 1 } },
+          )
+          .toArray()
+      : [];
+    const teamWorkload = teamMembers
+      .map((member) => ({
+        id: member._id,
+        name: member.name,
+        openTasks: tasks.filter(
+          (task) =>
+            String(task.assigneeId) === String(member._id) &&
+            task.status !== 'done',
+        ).length,
+        completedTasks: tasks.filter(
+          (task) =>
+            String(task.assigneeId) === String(member._id) &&
+            task.status === 'done',
+        ).length,
+      }))
+      .sort(
+        (a, b) => b.openTasks - a.openTasks || a.name.localeCompare(b.name),
+      );
+    response.json({
+      period: { from: filters.from, through: filters.through },
+      clients: { total: clients.length },
+      projects: { total: projects.length, byStatus: projectStatus },
+      projectProgress,
+      tasks: {
+        total: tasks.length,
+        byStatus: taskStatus,
+        overdue: lateTasks,
+        completed: taskStatus.done,
+      },
+      serviceDelivery: delivery,
+      approvals: {
+        total: approvals.length,
+        byStatus: approvalStatus,
+        averageTurnaroundDays: turnaroundDays.length
+          ? Number(
+              (
+                turnaroundDays.reduce((sum, value) => sum + value, 0) /
+                turnaroundDays.length
+              ).toFixed(1),
+            )
+          : null,
+        completedCount: turnaroundDays.length,
+      },
+      teamWorkload,
+      limitations: [
+        'Client health history, retention history, and team capacity history are not stored; no trends are inferred from current records.',
+      ],
+    });
+  });
   router.get('/:id', permit('view'), async (request, response) =>
     response.json(publicRecord(await one(request, 'view'))),
   );
@@ -248,7 +451,7 @@ export function reportRoutes(db) {
     const key = { ...sameScope(fields), period, from, through, ...active };
     const existing = await reports.findOne(key);
     if (existing) return response.json(publicRecord(existing));
-    const calculated = await calculate(db, fields);
+    const calculated = await calculate(db, fields, request.auth);
     const now = new Date();
     const { value, lastErrorObject } = await reports.findOneAndUpdate(
       key,
@@ -273,7 +476,7 @@ export function reportRoutes(db) {
   });
   router.post('/:id/regenerate', permit('edit'), async (request, response) => {
     const current = await one(request, 'edit');
-    const summary = await calculate(db, current);
+    const summary = await calculate(db, current, request.auth);
     const report = await reports.findOneAndUpdate(
       { _id: current._id, updatedAt: current.updatedAt, ...active },
       {

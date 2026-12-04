@@ -82,7 +82,122 @@ export function ApprovalActions({ record, user, refresh }) {
   }
   return (
     <Card className="grid gap-4">
-      <h2>Review history</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0">Review workspace</h2>
+        <Badge
+          tone={
+            record.stage === 'approved'
+              ? 'success'
+              : record.stage === 'rejected'
+                ? 'danger'
+                : record.stage === 'draft'
+                  ? 'neutral'
+                  : 'warning'
+          }
+        >
+          {humanize(record.stage)}
+        </Badge>
+      </div>
+      <dl className="grid gap-2 rounded-xl border border-border bg-page/50 p-3 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-text-secondary">Type / priority</dt>
+          <dd className="m-0 font-medium">
+            {humanize(record.approvalType ?? 'work')} ·{' '}
+            {humanize(record.priority ?? 'normal')}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-text-secondary">Due date</dt>
+          <dd className="m-0 font-medium">
+            {record.dueAt ? showDate(record.dueAt) : 'No due date'}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-text-secondary">Review flow</dt>
+          <dd className="m-0 font-medium">
+            {humanize(record.reviewMode ?? 'single')}
+            {record.clientRequired ? ' · Client step required' : ''}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-text-secondary">Reviewers</dt>
+          <dd className="m-0 font-medium">
+            {record.reviewerIds?.length
+              ? `${record.reviewerDecisions?.length ?? 0} of ${record.reviewerIds.length} complete`
+              : record.workId
+                ? 'Service review'
+                : 'Not assigned'}
+          </dd>
+        </div>
+      </dl>
+      {record.instructions && (
+        <div>
+          <h3>Reviewer instructions</h3>
+          <p className="whitespace-pre-wrap">{record.instructions}</p>
+        </div>
+      )}
+      {record.internalNotes && (
+        <div className="rounded-lg border border-border bg-amber-50 p-3">
+          <h3 className="m-0">Internal notes</h3>
+          <p className="mb-0 mt-1 whitespace-pre-wrap">
+            {record.internalNotes}
+          </p>
+        </div>
+      )}
+      {!!record.checklist?.length && (
+        <div>
+          <h3>Review checklist</h3>
+          <ul className="grid gap-1.5 pl-5">
+            {record.checklist.map((item, index) => (
+              <li
+                key={`${item.label}-${index}`}
+                className="flex items-center gap-2"
+              >
+                <Input
+                  type="checkbox"
+                  checked={item.complete}
+                  disabled={
+                    record.stage !== 'pending_internal' ||
+                    !can(user, 'approvals', 'approve') ||
+                    action.busy
+                  }
+                  onChange={(event) =>
+                    void action.run(
+                      () =>
+                        api.patch(`/approvals/${record.id}/checklist`, {
+                          items: [{ index, complete: event.target.checked }],
+                        }),
+                      'Checklist updated.',
+                    )
+                  }
+                />
+                <Badge tone={item.complete ? 'success' : 'warning'}>
+                  {item.complete ? 'Complete' : 'Open'}
+                </Badge>{' '}
+                {item.label}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {record.stage === 'draft' &&
+        can(user, 'approvals', 'edit') &&
+        record.reviewerIds?.length > 0 && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={action.busy}
+            onClick={() =>
+              void action.run(
+                () => api.post('/approvals/' + record.id + '/submit'),
+                'Approval submitted for review.',
+              )
+            }
+          >
+            Submit draft for review
+          </Button>
+        )}
+      <h3 className="m-0">Review history</h3>
       {record.evidence?.length > 0 && can(user, 'files', 'view') && (
         <div className="grid gap-4">
           <h3>Submitted evidence</h3>

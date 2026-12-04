@@ -383,6 +383,12 @@ it('returns scoped portfolio totals and creates an immutable-format client refer
   expect(pausedClient.clientRef).toMatch(/^CL-[A-F0-9]{24}$/);
   expect(activeClient.clientRef).not.toBe(pausedClient.clientRef);
   await assign(viewerId, activeClient.id);
+  await db
+    .collection('clients')
+    .updateOne(
+      { _id: new ObjectId(activeClient.id) },
+      { $set: { accountOwnerId: new ObjectId(viewerId) } },
+    );
 
   const afterAdmin = (await admin.get('/api/clients/portfolio').expect(200))
     .body;
@@ -392,16 +398,115 @@ it('returns scoped portfolio totals and creates an immutable-format client refer
     total: beforeAdmin.total + 2,
     active: beforeAdmin.active + 1,
     paused: beforeAdmin.paused + 1,
-    unassigned: beforeAdmin.unassigned + 2,
+    unassigned: beforeAdmin.unassigned + 1,
+    archived: beforeAdmin.archived,
     scope: 'all',
   });
   expect(afterViewer).toMatchObject({
     total: beforeViewer.total + 1,
     active: beforeViewer.active + 1,
+    myClients: beforeViewer.myClients + 1,
+    archived: beforeViewer.archived,
     scope: 'assigned',
     atRisk: null,
     requiringAttention: null,
   });
+});
+
+it('returns validated portfolio analytics limited to assigned client records', async () => {
+  const beforeStaff = (
+    await viewer
+      .get('/api/clients/analytics')
+      .query({ range: '6m' })
+      .expect(200)
+  ).body;
+  const beforePaused = (
+    await admin
+      .get('/api/clients/analytics')
+      .query({ range: '3m', status: 'paused' })
+      .expect(200)
+  ).body.counts.total;
+  const assigned = await create(admin, 'clients', {
+    name: 'Analytics assigned client',
+    status: 'active',
+  });
+  const outside = await create(admin, 'clients', {
+    name: 'Analytics outside client',
+    status: 'paused',
+  });
+  await assign(viewerId, assigned.id);
+
+  const staffResult = await viewer
+    .get('/api/clients/analytics')
+    .query({ range: '6m' })
+    .expect(200);
+  expect(staffResult.body).toMatchObject({
+    range: '6m',
+    scope: 'assigned',
+    counts: {
+      total: beforeStaff.counts.total + 1,
+      active: beforeStaff.counts.active + 1,
+      atRisk: null,
+      upcomingRenewals: null,
+    },
+    healthDistribution: null,
+  });
+  expect(staffResult.body.healthTrend).toBeNull();
+  expect(staffResult.body.atRiskClients).toBeNull();
+  expect(staffResult.body.upcomingRenewals).toBeNull();
+  expect(JSON.stringify(staffResult.body)).not.toContain(outside.name);
+
+  const adminResult = await admin
+    .get('/api/clients/analytics')
+    .query({ range: '3m', status: 'paused' })
+    .expect(200);
+  expect(adminResult.body).toMatchObject({
+    range: '3m',
+    scope: 'all',
+    counts: { total: beforePaused + 1 },
+  });
+  expect(adminResult.body.healthDistribution.total).toBe(beforePaused + 1);
+  expect(adminResult.body.healthTrend).toBeNull();
+
+  await viewer
+    .get('/api/clients/analytics')
+    .query({ range: '24m' })
+    .expect(400);
+  await viewer
+    .get('/api/clients/analytics')
+    .query({ unsupported: 'true' })
+    .expect(400);
+});
+
+it('returns the next logged follow-up only to users permitted to view communications', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Directory follow-up visibility',
+    status: 'active',
+  });
+  await assign(viewerId, client.id);
+  const followUpAt = new Date(Date.now() + 2 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  await write(admin.post(clientPath(client.id) + '/communications'))
+    .send({
+      channel: 'email',
+      direction: 'outbound',
+      summary: 'Send the requested update.',
+      followUpAt,
+    })
+    .expect(201);
+  await admin
+    .get('/api/clients/directory?search=Directory%20follow-up%20visibility')
+    .expect(200)
+    .expect(({ body }) =>
+      expect(body.items[0].nextFollowUpAt).toBe(followUpAt),
+    );
+  await viewer
+    .get('/api/clients/directory?search=Directory%20follow-up%20visibility')
+    .expect(200)
+    .expect(({ body }) =>
+      expect(body.items[0]).not.toHaveProperty('nextFollowUpAt'),
+    );
 });
 
 it('counts upcoming client renewals only within visible client scope', async () => {
@@ -430,12 +535,11 @@ it('counts upcoming client renewals only within visible client scope', async () 
     renewalDate,
     archivedAt: null,
   });
-  await db
-    .collection('clientContracts')
-    .insertMany([
-      contract(assigned.id, 'Authorized renewal'),
-      contract(outside.id, 'Unassigned renewal'),
-    ]);
+  const testContracts = [
+    contract(assigned.id, 'Authorized renewal'),
+    contract(outside.id, 'Unassigned renewal'),
+  ];
+  await db.collection('clientContracts').insertMany(testContracts);
 
   await admin
     .get('/api/clients/portfolio')
@@ -457,6 +561,9 @@ it('counts upcoming client renewals only within visible client scope', async () 
     .get('/api/clients/portfolio')
     .expect(200)
     .expect(({ body }) => expect(body.upcomingRenewals).toBeNull());
+  await db.collection('clientContracts').deleteMany({
+    _id: { $in: testContracts.map(({ _id }) => _id) },
+  });
 });
 
 it('stores a validated company logo URL and rejects an inverted health score range', async () => {

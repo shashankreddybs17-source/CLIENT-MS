@@ -38,7 +38,16 @@ const taskFields = {
   name,
   description,
   assigneeId: nullableId,
+  collaborators: z
+    .array(objectId)
+    .max(50)
+    .refine(
+      (ids) => new Set(ids.map(String)).size === ids.length,
+      'Choose different collaborators.',
+    )
+    .default([]),
   parentId: nullableId,
+  startsAt: nullableInstant,
   dueAt: nullableInstant,
   priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
   status: z.enum(['todo', 'in_progress', 'blocked', 'done']).default('todo'),
@@ -61,6 +70,8 @@ const taskFields = {
     .max(1_000_000)
     .nullable()
     .default(null),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  internalNotes: z.string().trim().max(8000).default(''),
   evidenceItems: z.array(evidenceItem).max(40).default([]),
   overrideDoneReason: z.string().trim().min(1).max(2000).optional(),
   serviceId: nullableId,
@@ -81,6 +92,7 @@ export const workFields = {
   category: z.string().trim().min(1).max(80),
   subCategory: z.string().trim().max(80).nullable().default(null),
   performedAt: instant,
+  hours: z.number().min(0.01).max(1000).nullable().default(null),
   units: z.number().int().min(1).max(100000).default(1),
   gmbReview: z.enum(['yes', 'no', 'not_applicable']).default('not_applicable'),
   evidenceIds: z.array(objectId).max(20).default([]),
