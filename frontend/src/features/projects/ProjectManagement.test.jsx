@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +14,7 @@ import { ProjectDirectory } from './ProjectDirectory.jsx';
 import { ProjectProfile } from './ProjectProfile.jsx';
 
 vi.mock('../../api/client.js', () => ({
-  default: { get: vi.fn(), patch: vi.fn() },
+  default: { get: vi.fn(), patch: vi.fn(), post: vi.fn() },
   errorMessage: (error) =>
     error.response?.data?.message ?? 'Could not load the project.',
 }));
@@ -52,6 +58,62 @@ it('applies the client and staff filters in the project directory', async () => 
     ),
   );
   expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull();
+});
+
+it('creates a task from the project with locked project scope and refreshes the workspace', async () => {
+  const user = userEvent.setup();
+  const project = {
+    id: 'profile',
+    clientId: 'client',
+    clientName: 'Example Client',
+    name: 'Website Upgrade',
+    status: 'active',
+    priority: 'normal',
+    progress: { percent: 0, total: 0, completed: 0 },
+  };
+  api.get.mockImplementation(async (path) => {
+    if (path === '/projects/profile') return { data: project };
+    if (path === '/projects/profile/milestones') return { data: [] };
+    if (path.startsWith('/tasks?')) return { data: [] };
+    if (path.startsWith('/scope-options?module=tasks'))
+      return { data: { people: [], scopes: [] } };
+    return { data: [] };
+  });
+  api.post.mockResolvedValue({ data: { id: 'created-task' } });
+  render(
+    <MemoryRouter initialEntries={['/projects/profile']}>
+      <Routes>
+        <Route
+          path="/projects/:id"
+          element={
+            <ProjectProfile
+              user={{ permissions: { projects: ['view'], tasks: ['create'] } }}
+            />
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await user.click(await screen.findByRole('button', { name: 'Create task' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Create task' });
+  await user.type(
+    within(dialog).getByRole('textbox', { name: 'Task title' }),
+    'Prepare launch plan',
+  );
+  await user.click(within(dialog).getByRole('button', { name: 'Create task' }));
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledWith(
+      '/tasks',
+      expect.objectContaining({
+        clientId: 'client',
+        projectId: 'profile',
+        name: 'Prepare launch plan',
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog', { name: 'Create task' })).toBeNull(),
+  );
 });
 
 it('shows calculated project progress without requiring health permission', async () => {
@@ -170,6 +232,7 @@ it('shows project tasks and reports, and confirms project completion', async () 
   expect(screen.queryByText('Private project text')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Tasks' }));
   expect(screen.getByRole('button', { name: 'New task' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'More' }));
   await user.click(screen.getByRole('button', { name: 'Reports' }));
   expect(
     screen.getByRole('button', { name: 'Generate report' }),
@@ -182,6 +245,7 @@ it('shows project tasks and reports, and confirms project completion', async () 
     '/tasks?projectId=profile&page=1&pageSize=25',
     expect.anything(),
   );
+  await user.click(screen.getByRole('button', { name: 'Files' }));
   await user.click(screen.getByRole('button', { name: 'Documents' }));
   expect(
     await screen.findByRole('button', { name: 'Upload document' }),

@@ -1,7 +1,15 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  Building2,
+  ChevronDown,
+  Globe2,
+  ImagePlus,
+  MapPin,
+  SlidersHorizontal,
+} from 'lucide-react';
 import api from '../../api/client.js';
-import { Button, Card, Field, Select } from '../../components/ui.jsx';
+import { Button, Card, Field, Input, Select } from '../../components/ui.jsx';
 import { can } from '../auth/access.js';
 import { field } from '../operations/definitions.js';
 import { ActionNotice, FormFields, formValues } from '../operations/shared.jsx';
@@ -114,6 +122,9 @@ export function ClientEditor({
   const [draftMessage, setDraftMessage] = useState('');
   const [formRevision, setFormRevision] = useState(0);
   const [logoPreview, setLogoPreview] = useState(record?.logoUrl ?? '');
+  const [logoUrlVisible, setLogoUrlVisible] = useState(
+    Boolean(record?.logoUrl),
+  );
   const [setupOptions, setSetupOptions] = useState(null);
   const [setupSelections, setSetupSelections] = useState({
     serviceTemplateIds: [],
@@ -132,13 +143,7 @@ export function ClientEditor({
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [dirty, setDirty] = useState(false);
   const formRef = useRef(null);
-  const stages = [
-    'Company',
-    'Contacts',
-    'Ownership',
-    'Services & onboarding',
-    'Review',
-  ];
+  const stages = ['Company', 'Contacts', 'Ownership', 'Services', 'Review'];
 
   async function loadSetupOptions() {
     if (setupOptions || setupLoading) return;
@@ -212,7 +217,9 @@ export function ClientEditor({
   const contactSection = (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h3>Contact people</h3>
+        <h3 className="font-display text-base font-semibold text-text-primary">
+          Contact people
+        </h3>
         <Button
           variant="secondary"
           type="button"
@@ -266,25 +273,38 @@ export function ClientEditor({
   );
 
   if (!record) {
-    const companyFields = fields.filter(
-      (item) =>
-        !['status', 'startDate', 'priority', 'tags'].includes(item.name),
+    const companyFields = fields.filter((item) =>
+      [
+        'name',
+        'legalName',
+        'industry',
+        'subIndustry',
+        'companySize',
+        'clientType',
+        'email',
+        'website',
+        'timezone',
+      ].includes(item.name),
+    );
+    const addressFields = fields.filter((item) =>
+      [
+        'addressLine1',
+        'addressLine2',
+        'city',
+        'state',
+        'postalCode',
+        'country',
+        'address',
+      ].includes(item.name),
+    );
+    const additionalFields = fields.filter((item) =>
+      ['description', 'preferredLanguage', 'tags'].includes(item.name),
     );
     const ownershipFields = fields.filter((item) =>
       ['status', 'startDate', 'priority', 'tags'].includes(item.name),
     );
     return (
-      <Card className="grid gap-5">
-        <div className="grid gap-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">
-            Client setup
-          </p>
-          <h2 className="text-lg font-semibold">Create a client</h2>
-          <p className="text-sm text-text-secondary">
-            Complete the essential profile first. You can skip optional sections
-            and add delivery setup from the client profile.
-          </p>
-        </div>
+      <div className="grid gap-5">
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
@@ -321,6 +341,7 @@ export function ClientEditor({
                 nextKey.current = people.length + 20;
                 setDraftRecord(selected.data);
                 setLogoPreview(selected.data.logoUrl ?? '');
+                setLogoUrlVisible(Boolean(selected.data.logoUrl));
                 setDraftId(selected.id);
                 setSetupSelections({
                   serviceTemplateIds: selected.setup?.serviceTemplateIds ?? [],
@@ -380,22 +401,30 @@ export function ClientEditor({
         )}
         <ol
           aria-label="Client creation steps"
-          className="grid grid-cols-2 gap-2 sm:grid-cols-5"
+          className="grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-5 sm:gap-0"
         >
           {stages.map((label, index) => (
-            <li key={label}>
+            <li key={label} className="relative min-w-0 sm:px-2">
               <button
                 aria-current={stage === index ? 'step' : undefined}
                 disabled={index > stage}
-                className={`flex min-h-10 w-full items-center gap-2 rounded-lg border px-2.5 text-left text-xs font-medium focus-visible:outline-2 focus-visible:outline-primary ${stage === index ? 'border-primary bg-primary-soft text-primary' : 'border-border text-text-secondary hover:bg-page'}`}
+                className={`relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-lg border px-2.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary sm:justify-center sm:px-2 ${stage === index ? 'border-primary bg-primary-soft text-primary' : index < stage ? 'border-primary/30 bg-white text-text-primary hover:bg-primary-soft' : 'border-border bg-white text-text-secondary'}`}
                 onClick={() => index < stage && changeStage(index)}
                 type="button"
               >
-                <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white text-[11px]">
+                <span
+                  className={`grid size-6 shrink-0 place-items-center rounded-full text-[11px] ${stage === index ? 'bg-primary text-white' : index < stage ? 'bg-primary text-white' : 'bg-page text-text-secondary'}`}
+                >
                   {index + 1}
                 </span>
                 <span className="truncate">{label}</span>
               </button>
+              {index < stages.length - 1 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-[calc(50%+1.25rem)] right-[-0.5rem] top-[1.35rem] hidden h-px bg-border sm:block"
+                />
+              )}
             </li>
           ))}
         </ol>
@@ -516,9 +545,14 @@ export function ClientEditor({
           }}
         >
           <section className={stage === 0 ? 'grid gap-3' : 'hidden'}>
-            <h3>Company information</h3>
-            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-page p-3">
-              <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-white text-xs font-semibold text-muted">
+            <div className="grid gap-2 border-b border-border pb-2">
+              <h3 className="m-0 font-display text-lg font-semibold text-text-primary">
+                Company information
+              </h3>
+              <span className="h-1 w-16 rounded-full bg-accent" />
+            </div>
+            <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-page/70 p-3 sm:p-4">
+              <div className="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-white text-xs font-semibold text-muted">
                 {logoPreview ? (
                   <img
                     src={logoPreview}
@@ -528,27 +562,158 @@ export function ClientEditor({
                     onError={() => setLogoPreview('')}
                   />
                 ) : (
-                  'Logo'
+                  <div className="grid justify-items-center gap-1 text-primary">
+                    <Building2 size={25} aria-hidden="true" />
+                    <span>Logo</span>
+                  </div>
+                )}
+                {logoPreview && (
+                  <button
+                    type="button"
+                    aria-label="Remove company logo"
+                    className="absolute right-1 top-1 grid size-5 place-items-center rounded-full bg-primary text-xs text-white"
+                    onClick={() => {
+                      setLogoPreview('');
+                      setLogoUrlVisible(false);
+                      setDirty(true);
+                      onDirtyChange?.(true);
+                    }}
+                  >
+                    ×
+                  </button>
                 )}
               </div>
-              <p className="m-0 text-sm text-text-secondary">
-                Preview the company logo using its secure image URL below.
-              </p>
+              <div className="min-w-0 flex-1">
+                <p className="m-0 font-semibold text-text-primary">
+                  Company logo
+                </p>
+                <p className="mb-2 mt-1 text-xs text-text-secondary">
+                  Add a public image URL to preview the company logo. Uploads
+                  are not supported by the current client profile API.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-9"
+                  onClick={() => setLogoUrlVisible((visible) => !visible)}
+                >
+                  <ImagePlus size={15} aria-hidden="true" />{' '}
+                  {logoUrlVisible ? 'Hide image URL' : 'Use image URL'}
+                </Button>
+              </div>
             </div>
+            {logoUrlVisible ? (
+              <FormFields
+                fields={[field('logoUrl', 'Company logo URL', 'url')]}
+                record={draftRecord ?? {}}
+                className="!grid-cols-1 !gap-3"
+              />
+            ) : (
+              <input type="hidden" name="logoUrl" value={logoPreview} />
+            )}
             <FormFields
               fields={companyFields.map((item) => ({
                 ...item,
                 required: item.name === 'name',
               }))}
               record={draftRecord ?? {}}
+              className="!grid-cols-1 !gap-3 sm:!grid-cols-2 lg:!grid-cols-2"
             />
+            <Field label="Company phone">
+              <div className="flex min-h-10 overflow-hidden rounded-[10px] border border-border bg-white shadow-sm transition focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+                <div className="flex w-28 shrink-0 items-center gap-1.5 border-r border-border px-2 text-xs text-text-secondary">
+                  <Globe2 size={15} aria-hidden="true" />
+                  <Input
+                    id="client-phone-country-code"
+                    name="phoneCountryCode"
+                    aria-label="Phone country code"
+                    className="!min-h-8 !border-0 !bg-transparent !px-1 !py-1 !shadow-none focus:!ring-0"
+                    placeholder="+91"
+                    defaultValue={(draftRecord ?? {}).phoneCountryCode ?? ''}
+                  />
+                </div>
+                <Input
+                  id="client-phone-number"
+                  name="phone"
+                  type="tel"
+                  aria-label="Company phone number"
+                  className="!min-h-8 !border-0 !bg-transparent !shadow-none focus:!ring-0"
+                  placeholder="Phone number"
+                  defaultValue={(draftRecord ?? {}).phone ?? ''}
+                />
+              </div>
+            </Field>
+            <details className="group rounded-xl border border-border bg-white">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl bg-primary-soft/60 px-4 py-3 text-sm font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-3">
+                  <MapPin
+                    size={17}
+                    className="text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <span className="block">Business address</span>
+                    <span className="block text-xs font-normal text-text-secondary">
+                      Address, city, region and country
+                    </span>
+                  </span>
+                </span>
+                <ChevronDown
+                  size={17}
+                  className="transition-transform group-open:rotate-180"
+                  aria-hidden="true"
+                />
+              </summary>
+              <div className="p-4">
+                <FormFields
+                  fields={addressFields}
+                  record={draftRecord ?? {}}
+                  className="!grid-cols-1 !gap-3 sm:!grid-cols-2 lg:!grid-cols-2"
+                />
+              </div>
+            </details>
+            <details className="group rounded-xl border border-border bg-white">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl bg-primary-soft/60 px-4 py-3 text-sm font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-3">
+                  <SlidersHorizontal
+                    size={17}
+                    className="text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <span className="block">
+                      Additional company information
+                    </span>
+                    <span className="block text-xs font-normal text-text-secondary">
+                      Business description, language and tags
+                    </span>
+                  </span>
+                </span>
+                <ChevronDown
+                  size={17}
+                  className="transition-transform group-open:rotate-180"
+                  aria-hidden="true"
+                />
+              </summary>
+              <div className="p-4">
+                <FormFields
+                  fields={additionalFields}
+                  record={draftRecord ?? {}}
+                  className="!grid-cols-1 !gap-3 sm:!grid-cols-2 lg:!grid-cols-2"
+                />
+              </div>
+            </details>
           </section>
           <section className={stage === 1 ? 'grid gap-3' : 'hidden'}>
-            <h3>Contacts and stakeholders</h3>
+            <h3 className="font-display text-lg font-semibold text-text-primary">
+              Contacts and stakeholders
+            </h3>
             {contactSection}
           </section>
           <section className={stage === 2 ? 'grid gap-3' : 'hidden'}>
-            <h3>Ownership and classification</h3>
+            <h3 className="font-display text-lg font-semibold text-text-primary">
+              Ownership and classification
+            </h3>
             <p className="text-sm text-text-secondary">
               Staff creators are assigned automatically. Admins can assign
               active staff in this step.
@@ -633,7 +798,9 @@ export function ClientEditor({
             {allowNotes && (
               <div className="grid gap-3">
                 <div className="flex items-center justify-between">
-                  <h3>Internal notes</h3>
+                  <h3 className="font-display text-base font-semibold text-text-primary">
+                    Internal notes
+                  </h3>
                   <span className="text-xs text-muted">
                     Staff with permission only
                   </span>
@@ -643,7 +810,9 @@ export function ClientEditor({
             )}
           </section>
           <section className={stage === 3 ? 'grid gap-3' : 'hidden'}>
-            <h3>Services and onboarding</h3>
+            <h3 className="font-display text-lg font-semibold text-text-primary">
+              Services and onboarding
+            </h3>
             {setupLoading && (
               <p role="status" className="text-sm text-text-secondary">
                 Loading available setup options…
@@ -766,7 +935,9 @@ export function ClientEditor({
               )}
           </section>
           <section className={stage === 4 ? 'grid gap-3' : 'hidden'}>
-            <h3>Review and create</h3>
+            <h3 className="font-display text-lg font-semibold text-text-primary">
+              Review and create
+            </h3>
             {duplicateCheckError && (
               <p
                 role="status"
@@ -889,14 +1060,25 @@ export function ClientEditor({
               {draftMessage}
             </p>
           )}
-          <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-white/95 px-4 py-3 backdrop-blur sm:-mx-5 sm:px-5">
-            <Button variant="quiet" type="button" onClick={cancelSafely}>
-              Cancel
-            </Button>
+          <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+            {stage > 0 ? (
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={() => changeStage(stage - 1)}
+              >
+                Back
+              </Button>
+            ) : (
+              <Button variant="quiet" type="button" onClick={cancelSafely}>
+                Cancel
+              </Button>
+            )}
             <div className="flex items-center gap-2">
               <Button
                 type="button"
                 variant="secondary"
+                className="!border-accent !bg-accent !text-text-primary hover:!brightness-95"
                 disabled={action.busy || checkingDuplicates}
                 onClick={async () => {
                   const values = {
@@ -956,15 +1138,6 @@ export function ClientEditor({
               >
                 Save Draft
               </Button>
-              {stage > 0 && (
-                <Button
-                  variant="secondary"
-                  type="button"
-                  onClick={() => changeStage(stage - 1)}
-                >
-                  Back
-                </Button>
-              )}
               <Button
                 variant="primary"
                 disabled={action.busy || checkingDuplicates}
@@ -979,13 +1152,13 @@ export function ClientEditor({
                 {checkingDuplicates
                   ? 'Checking possible matches…'
                   : stage === stages.length - 1
-                    ? 'Create and open profile'
+                    ? 'Create client'
                     : 'Continue'}
               </Button>
             </div>
           </div>
         </form>
-      </Card>
+      </div>
     );
   }
 

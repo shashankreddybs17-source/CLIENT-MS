@@ -72,6 +72,60 @@ it('updates the client directory on pagination, status filtering, and search', a
   expect(screen.queryByRole('button', { name: 'Add client' })).toBeNull();
 });
 
+it('shows portfolio analytics with unavailable history identified honestly', async () => {
+  api.get.mockImplementation(async (path) => {
+    if (path.startsWith('/clients/directory')) return { data: { owners: [] } };
+    if (path.startsWith('/clients/analytics'))
+      return {
+        data: {
+          range: '6m',
+          scope: 'assigned',
+          counts: {
+            total: 2,
+            active: 1,
+            onboarding: null,
+            paused: 1,
+            atRisk: null,
+            upcomingRenewals: null,
+          },
+          healthDistribution: null,
+          healthTrend: null,
+          servicePerformance: null,
+          atRiskClients: null,
+          pendingRequests: null,
+          overdueFollowUps: null,
+          upcomingRenewals: null,
+          onboarding: null,
+          offboardings: null,
+          assets: null,
+          unavailable: {
+            healthTrend: 'Historical client health snapshots are not stored.',
+            retention: 'Historical retained-client cohorts are not stored.',
+            periodicReviews: 'Periodic client review schedules are not stored.',
+            commitments:
+              'Client commitments are not stored as a separate record.',
+          },
+        },
+      };
+    return { data: {} };
+  });
+  render(
+    <MemoryRouter initialEntries={['/clients?view=analytics']}>
+      <ClientDirectory user={viewer} />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByRole('heading', { name: 'Portfolio Analytics' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Retention rate')).toBeInTheDocument();
+  expect(
+    screen.getByText('Historical retained-client cohorts are not stored.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Health distribution is unavailable for your role.'),
+  ).toBeInTheDocument();
+});
+
 it('guides client creation through the staged profile flow and submits at review', async () => {
   const user = userEvent.setup();
   api.post.mockResolvedValue({ data: { matches: [] } });
@@ -111,9 +165,7 @@ it('guides client creation through the staged profile flow and submits at review
   ).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   expect(screen.getByText('Northstar Studio')).toBeInTheDocument();
-  await user.click(
-    screen.getByRole('button', { name: 'Create and open profile' }),
-  );
+  await user.click(screen.getByRole('button', { name: 'Create client' }));
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({ name: 'Northstar Studio', contacts: [] }),
     null,
@@ -164,18 +216,14 @@ it('requires review of possible duplicate clients before creation', async () => 
   expect(
     await screen.findByText('Possible existing clients found'),
   ).toBeInTheDocument();
-  await user.click(
-    screen.getByRole('button', { name: 'Create and open profile' }),
-  );
+  await user.click(screen.getByRole('button', { name: 'Create client' }));
   expect(save).not.toHaveBeenCalled();
   await user.click(
     screen.getByLabelText(
       'I reviewed these matches; this is a different client.',
     ),
   );
-  await user.click(
-    screen.getByRole('button', { name: 'Create and open profile' }),
-  );
+  await user.click(screen.getByRole('button', { name: 'Create client' }));
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({ name: 'Northstar Studio' }),
     null,
@@ -355,17 +403,22 @@ it('offers the client tabs, hides internal notes, and shows documents for the cu
   ).toBeInTheDocument();
   for (const name of [
     'Overview',
-    'Services',
-    'Projects',
-    'Team',
-    'Onboarding',
-    'Assets',
-    'Documents',
+    'Company',
+    'Delivery',
+    'Operations',
+    'Relationship',
+    'Action Center',
     'Activity',
   ]) {
     expect(screen.getByRole('button', { name })).toBeInTheDocument();
   }
+  await user.click(
+    within(
+      screen.getByRole('group', { name: 'Client workspace sections' }),
+    ).getByRole('button', { name: 'Company' }),
+  );
   expect(screen.getByText('Authorized contact')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Overview' }));
   expect(
     await screen.findByLabelText('Client overview metrics'),
   ).toBeInTheDocument();
@@ -373,6 +426,7 @@ it('offers the client tabs, hides internal notes, and shows documents for the cu
   expect(screen.getByText('2 / 3')).toBeInTheDocument();
   expect(screen.queryByText('Confidential text')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Edit profile' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Operations' }));
   await user.click(screen.getByRole('button', { name: 'Documents' }));
   expect(
     await screen.findByRole('button', { name: 'Upload document' }),
@@ -562,6 +616,11 @@ it('previews impact and requires a reason before changing client status', async 
     </MemoryRouter>,
   );
   await user.click(
+    within(
+      await screen.findByRole('group', { name: 'Client workspace sections' }),
+    ).getByRole('button', { name: 'Company' }),
+  );
+  await user.click(
     await screen.findByRole('button', { name: 'Change status' }),
   );
   await user.click(screen.getByRole('combobox', { name: 'New status' }));
@@ -656,6 +715,7 @@ it('locks the client Calendar tab to that client profile', async () => {
       </Routes>
     </MemoryRouter>,
   );
+  await user.click(await screen.findByRole('button', { name: 'Operations' }));
   await user.click(await screen.findByRole('button', { name: 'Calendar' }));
   expect(await screen.findAllByText('Profile client event')).not.toHaveLength(
     0,
@@ -730,6 +790,7 @@ it('shows backend-calculated client health and the new onboarding and asset view
   expect(await screen.findByText('72')).toBeInTheDocument();
   expect(screen.getByText('Overdue tasks and milestones')).toBeInTheDocument();
   expect(screen.getAllByText('Account Owner').length).toBeGreaterThan(0);
+  await user.click(screen.getByRole('button', { name: 'Operations' }));
   await user.click(screen.getByRole('button', { name: 'Onboarding' }));
   expect(await screen.findByText('0 of 0 items complete')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Assets' }));

@@ -9,6 +9,11 @@ import {
   CalendarDays,
   PauseCircle,
   UserRoundX,
+  Download,
+  Eye,
+  MoreHorizontal,
+  Pencil,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   Button,
@@ -21,13 +26,17 @@ import {
   TableDensityToggle,
   Notice,
   PageHeading,
-  Pagination,
   Input,
   Select,
   Table,
   Badge,
   Card,
   Modal,
+  KpiCard,
+  CountTabs,
+  HealthRing,
+  InitialsAvatar,
+  StatusPill,
   requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
@@ -35,10 +44,94 @@ import { can } from '../auth/access.js';
 import { humanize } from '../operations/definitions.js';
 import { ActionNotice, useAction } from '../operations/shared.jsx';
 import { ClientEditor, clientStatuses } from './ClientEditor.jsx';
+import {
+  ClientPortfolioNavigation,
+  ClientPortfolioWorkspace,
+} from './ClientPortfolioAnalytics.jsx';
 
 function directoryPage(value) {
   const page = Number(value);
   return Number.isInteger(page) && page > 0 && page <= 1_000_000 ? page : 1;
+}
+
+function ClientPageControls({
+  page,
+  pages,
+  total,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+}) {
+  const rangeStart = total ? (page - 1) * pageSize + 1 : 0;
+  const rangeEnd = Math.min(page * pageSize, total ?? 0);
+  const visiblePages = [...new Set([1, page - 1, page, page + 1, pages])]
+    .filter((value) => value >= 1 && value <= pages)
+    .sort((a, b) => a - b);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
+      <span className="text-text-secondary">
+        Showing {rangeStart}–{rangeEnd} of {total ?? 0} clients
+      </span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <label
+          className="mr-1 text-xs text-text-secondary"
+          htmlFor="client-page-size"
+        >
+          Rows per page
+        </label>
+        <Select
+          id="client-page-size"
+          className="min-h-8 w-20 py-1 text-xs"
+          value={pageSize}
+          onChange={(event) => onPageSizeChange(Number(event.target.value))}
+        >
+          {[5, 10, 20, 50].map((size) => (
+            <option key={size} value={size}>
+              {size}
+            </option>
+          ))}
+        </Select>
+        <Button
+          type="button"
+          variant="secondary"
+          className="min-h-8 px-2"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+          aria-label="Previous"
+        >
+          ‹
+        </Button>
+        {visiblePages.map((value, index) => (
+          <span key={value} className="inline-flex items-center gap-1.5">
+            {index > 0 && value - visiblePages[index - 1] > 1 && (
+              <span aria-hidden="true" className="px-1 text-muted">
+                …
+              </span>
+            )}
+            <Button
+              type="button"
+              variant={page === value ? 'primary' : 'quiet'}
+              className="min-h-8 min-w-8 px-2"
+              aria-current={page === value ? 'page' : undefined}
+              onClick={() => onPageChange(value)}
+            >
+              {value}
+            </Button>
+          </span>
+        ))}
+        <Button
+          type="button"
+          variant="secondary"
+          className="min-h-8 px-2"
+          disabled={page >= pages}
+          onClick={() => onPageChange(page + 1)}
+          aria-label="Next"
+        >
+          ›
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 function BulkHandover({ close }) {
@@ -108,6 +201,17 @@ function BulkHandover({ close }) {
 export function ClientDirectory({ user }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const selectedView = [
+    'clients',
+    'actions',
+    'analytics',
+    'onboarding',
+    'offboarding',
+    'contracts',
+    'assets',
+  ].includes(params.get('view'))
+    ? params.get('view')
+    : 'clients';
   const preferenceKey = `client-directory:${user?.id ?? user?._id ?? 'staff'}`;
   const [storedPreferences] = useState(() => {
     try {
@@ -117,23 +221,13 @@ export function ClientDirectory({ user }) {
     }
   });
   const [creating, setCreating] = useState(false);
+  const [editingClient, setEditingClient] = useState(null);
   const [creatingDirty, setCreatingDirty] = useState(false);
   const [bulkHandover, setBulkHandover] = useState(false);
   const [directoryRevision, setDirectoryRevision] = useState(0);
   const [selectedIds, setSelectedIds] = useState([]);
   const [density, setDensity] = useState('compact');
-  const defaultColumns = [
-    'clientRef',
-    'type',
-    'priority',
-    'industry',
-    'health',
-    'status',
-    'owner',
-    'services',
-    'projects',
-    'activity',
-  ];
+  const defaultColumns = ['health', 'status', 'owner', 'services', 'followUp'];
   const [visibleColumns, setVisibleColumns] = useState(
     Array.isArray(storedPreferences.columns)
       ? storedPreferences.columns
@@ -144,6 +238,8 @@ export function ClientDirectory({ user }) {
   );
   const [viewName, setViewName] = useState('');
   const page = directoryPage(params.get('page'));
+  const pageSizeValue = Number(params.get('pageSize'));
+  const pageSize = [5, 10, 20, 50].includes(pageSizeValue) ? pageSizeValue : 20;
   const search = params.get('search') ?? '';
   const status = ['all', ...clientStatuses, 'archived'].includes(
     params.get('status'),
@@ -187,6 +283,7 @@ export function ClientDirectory({ user }) {
     : 'name';
   const query = new URLSearchParams({
     page,
+    ...(pageSize !== 20 && { pageSize }),
     status,
     search,
     ...(health !== 'all' && { health }),
@@ -208,12 +305,14 @@ export function ClientDirectory({ user }) {
     ...(sort !== 'name' && { sort }),
   });
   const directory = useResource(
-    '/clients/directory?' + query,
+    selectedView === 'clients' ? '/clients/directory?' + query : null,
     directoryRevision,
   );
-  const portfolio = useResource('/clients/portfolio');
+  const portfolio = useResource(
+    selectedView === 'clients' ? '/clients/portfolio' : null,
+  );
   const renewals = useResource(
-    can(user, 'clients', 'contracts.view')
+    selectedView === 'clients' && can(user, 'clients', 'contracts.view')
       ? '/client-contracts/upcoming'
       : null,
   );
@@ -228,7 +327,17 @@ export function ClientDirectory({ user }) {
     setCreating(false);
     setCreatingDirty(false);
   };
-  const { items, total, pageSize } = directory.data ?? {};
+  const { items, total, pageSize: resultPageSize } = directory.data ?? {};
+  const selectedCountTab =
+    status === 'archived'
+      ? 'archived'
+      : health === 'red'
+        ? 'at_risk'
+        : onboarding === 'in_progress'
+          ? 'onboarding'
+          : ownerId === user?.id
+            ? 'mine'
+            : 'all';
 
   function persistDirectoryPreferences(next = {}) {
     const value = {
@@ -246,6 +355,7 @@ export function ClientDirectory({ user }) {
     setSelectedIds([]);
     const fields = {
       page,
+      pageSize,
       status,
       search,
       health,
@@ -273,6 +383,7 @@ export function ClientDirectory({ user }) {
           ([key, value]) =>
             value &&
             !(key === 'page' && value === 1) &&
+            !(key === 'pageSize' && value === 20) &&
             !(key === 'status' && value === 'all') &&
             !(key === 'health' && value === 'all') &&
             !(key === 'unassigned' && !value) &&
@@ -339,17 +450,15 @@ export function ClientDirectory({ user }) {
       tone: 'text-info bg-info-soft',
       filter: { status: 'all', onboarding: 'in_progress' },
     },
-    ...(can(user, 'clients', 'health.view')
-      ? [
-          {
-            label: 'At risk',
-            value: portfolio.data?.atRisk,
-            icon: CircleAlert,
-            tone: 'text-danger bg-danger-soft',
-            filter: { health: 'red' },
-          },
-        ]
-      : []),
+    {
+      label: 'At risk',
+      value: can(user, 'clients', 'health.view')
+        ? portfolio.data?.atRisk
+        : null,
+      icon: CircleAlert,
+      tone: 'text-danger bg-danger-soft',
+      filter: { health: 'red' },
+    },
     {
       label: 'Paused',
       value: portfolio.data?.paused,
@@ -357,17 +466,15 @@ export function ClientDirectory({ user }) {
       tone: 'text-warning bg-warning-soft',
       filter: { status: 'paused' },
     },
-    ...(can(user, 'clients', 'contracts.view')
-      ? [
-          {
-            label: 'Upcoming renewals',
-            value: portfolio.data?.upcomingRenewals,
-            icon: CalendarDays,
-            tone: 'text-secondary bg-primary-soft',
-            filter: { status: 'all', renewalDue: true },
-          },
-        ]
-      : []),
+    {
+      label: 'Renewals due',
+      value: can(user, 'clients', 'contracts.view')
+        ? portfolio.data?.upcomingRenewals
+        : null,
+      icon: CalendarDays,
+      tone: 'text-secondary bg-primary-soft',
+      filter: { status: 'all', renewalDue: true },
+    },
     {
       label: 'Unassigned',
       value: portfolio.data?.unassigned,
@@ -375,24 +482,142 @@ export function ClientDirectory({ user }) {
       tone: 'text-secondary bg-page',
       filter: { status: 'all', unassigned: true },
     },
-    ...(can(user, 'clients', 'health.view')
-      ? [
-          {
-            label: 'Needs attention',
-            value: portfolio.data?.requiringAttention,
-            icon: CircleAlert,
-            tone: 'text-danger bg-danger-soft',
-            filter: { health: 'attention' },
-          },
-        ]
-      : []),
+    {
+      label: 'Needs attention',
+      value: can(user, 'clients', 'health.view')
+        ? portfolio.data?.requiringAttention
+        : null,
+      icon: CircleAlert,
+      tone: 'text-danger bg-danger-soft',
+      filter: { health: 'attention' },
+    },
   ];
+
+  const countTabs = [
+    { value: 'all', label: 'All clients', count: portfolio.data?.total },
+    { value: 'mine', label: 'My clients', count: portfolio.data?.myClients },
+    {
+      value: 'onboarding',
+      label: 'Onboarding',
+      count: portfolio.data?.onboarding,
+    },
+    ...(can(user, 'clients', 'health.view')
+      ? [{ value: 'at_risk', label: 'At risk', count: portfolio.data?.atRisk }]
+      : []),
+    { value: 'archived', label: 'Archived', count: portfolio.data?.archived },
+  ];
+
+  function applyCountTab(value) {
+    const filters = {
+      all: {
+        status: 'all',
+        health: 'all',
+        ownerId: '',
+        onboarding: '',
+        unassigned: false,
+        renewalDue: false,
+      },
+      mine: {
+        status: 'all',
+        health: 'all',
+        ownerId: user?.id ?? '',
+        onboarding: '',
+        unassigned: false,
+        renewalDue: false,
+      },
+      onboarding: {
+        status: 'all',
+        health: 'all',
+        ownerId: '',
+        onboarding: 'in_progress',
+        unassigned: false,
+        renewalDue: false,
+      },
+      at_risk: {
+        status: 'all',
+        health: 'red',
+        ownerId: '',
+        onboarding: '',
+        unassigned: false,
+        renewalDue: false,
+      },
+      archived: {
+        status: 'archived',
+        health: 'all',
+        ownerId: '',
+        onboarding: '',
+        unassigned: false,
+        renewalDue: false,
+      },
+    };
+    applyPortfolioFilter(filters[value] ?? filters.all);
+  }
+
+  async function exportDirectory() {
+    const allRows = [];
+    const pages = Math.max(
+      1,
+      Math.ceil((total ?? 0) / (resultPageSize ?? pageSize)),
+    );
+    for (let requestedPage = 1; requestedPage <= pages; requestedPage += 1) {
+      const pageQuery = new URLSearchParams(query);
+      pageQuery.set('page', String(requestedPage));
+      const { data } = await api.get('/clients/directory?' + pageQuery);
+      allRows.push(...(data.items ?? []));
+    }
+    const columns = [
+      ['name', 'Client'],
+      ['clientRef', 'Client ID'],
+      ['industry', 'Industry'],
+      ['status', 'Status'],
+      ['health', 'Health score'],
+      ['ownerName', 'Owner'],
+      ['serviceCount', 'Services'],
+      ['projectCount', 'Projects'],
+      ['nextFollowUpAt', 'Next follow-up'],
+    ];
+    const quote = (value) => {
+      const raw = String(value ?? '');
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replaceAll('"', '""')}"`;
+    };
+    const csv = [
+      columns.map(([, title]) => quote(title)).join(','),
+      ...allRows.map((row) =>
+        columns
+          .map(([key]) =>
+            quote(key === 'health' ? row.health?.score : row[key]),
+          )
+          .join(','),
+      ),
+    ].join('\r\n');
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'clients.csv';
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (selectedView !== 'clients')
+    return (
+      <ClientPortfolioWorkspace
+        user={user}
+        active={selectedView}
+        onCreateClient={() => {
+          setParams({});
+          setCreating(true);
+        }}
+      />
+    );
 
   return (
     <>
       <PageHeading
         title="Client Management"
-        description="Manage client profiles, ownership and delivery relationships."
+        description="Manage client relationships, delivery, health and renewals."
         action={
           <div className="flex gap-2">
             {can(user, 'clients', 'handover') && (
@@ -424,22 +649,50 @@ export function ClientDirectory({ user }) {
           </div>
         }
       />
+      <ClientPortfolioNavigation
+        active="clients"
+        user={user}
+        onSelect={(view) => {
+          if (view === 'clients') return;
+          const next = new URLSearchParams(params);
+          next.set('view', view);
+          setParams(next, { replace: true });
+        }}
+      />
       <Notice error={portfolio.error} />
       <section
-        className="grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8"
+        className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4"
         aria-label="Client portfolio summary"
       >
-        {summaryCards.map(({ label, value, icon: Icon, tone, filter }) => (
-          <button
+        {summaryCards.map(({ label, value, icon: Icon, filter }) => (
+          <KpiCard
             key={label}
             type="button"
-            className="group flex min-h-[96px] h-full items-center gap-2.5 rounded-2xl border border-border bg-white p-3 text-left shadow-[0_1px_3px_rgba(58,23,55,0.04)] transition hover:border-primary/30 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            onClick={() => applyPortfolioFilter(filter)}
+            label={label}
+            value={value}
+            icon={Icon}
+            tone={
+              label === 'Renewals due'
+                ? 'gold'
+                : label === 'At risk' || label === 'Needs attention'
+                  ? 'danger'
+                  : label === 'Active'
+                    ? 'success'
+                    : label === 'In onboarding'
+                      ? 'info'
+                      : label === 'Paused'
+                        ? 'warning'
+                        : 'primary'
+            }
+            delta={null}
+            onClick={
+              value == null ? undefined : () => applyPortfolioFilter(filter)
+            }
             aria-label={`${label}: ${value ?? 'loading'}. Filter client directory.`}
             disabled={value === undefined || value === null}
           >
             <span
-              className={`grid size-9 shrink-0 place-items-center rounded-xl ${tone}`}
+              className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary"
               aria-hidden="true"
             >
               <Icon size={17} />
@@ -452,9 +705,15 @@ export function ClientDirectory({ user }) {
                 {value ?? '—'}
               </span>
             </span>
-          </button>
+          </KpiCard>
         ))}
       </section>
+      <CountTabs
+        label="Client directory views"
+        value={selectedCountTab}
+        onChange={applyCountTab}
+        tabs={countTabs}
+      />
       {renewals.data?.length > 0 && (
         <Card className="grid gap-3">
           <div className="flex items-center justify-between gap-2">
@@ -485,6 +744,32 @@ export function ClientDirectory({ user }) {
         </Card>
       )}
       {bulkHandover && <BulkHandover close={() => setBulkHandover(false)} />}
+      {editingClient && (
+        <Modal
+          title={`Edit ${editingClient.name}`}
+          open
+          onClose={() => setEditingClient(null)}
+          width="max-w-5xl"
+        >
+          <ClientEditor
+            record={editingClient}
+            allowNotes={can(user, 'clients', 'view_internal_notes')}
+            user={user}
+            action={action}
+            save={(fields) =>
+              action.run(
+                () => api.patch(`/clients/${editingClient.id}`, fields),
+                'Client updated.',
+                () => {
+                  setEditingClient(null);
+                  setDirectoryRevision((value) => value + 1);
+                },
+              )
+            }
+            cancel={() => setEditingClient(null)}
+          />
+        </Modal>
+      )}
       <FilterToolbar className="block">
         <div className="mb-3 flex items-center justify-between gap-3">
           <div>
@@ -496,6 +781,23 @@ export function ClientDirectory({ user }) {
             </p>
           </div>
           <span className="text-xs text-muted">{total ?? '—'} results</span>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="secondary"
+              icon={Download}
+              disabled={!total || bulkAction.busy}
+              onClick={() =>
+                void bulkAction.run(
+                  exportDirectory,
+                  'Client export downloaded.',
+                )
+              }
+              aria-label="Export filtered clients"
+            >
+              <span className="hidden sm:inline">Export</span>
+            </Button>
+          </div>
         </div>
         <div className="mb-3 flex flex-wrap items-end gap-2">
           <Field label="Saved view" className="min-w-48">
@@ -565,6 +867,7 @@ export function ClientDirectory({ user }) {
                 ['services', 'Services'],
                 ['projects', 'Projects'],
                 ['activity', 'Last activity'],
+                ['followUp', 'Next follow-up'],
               ].map(([key, label]) => (
                 <label key={key} className="flex items-center gap-2 text-sm">
                   <input
@@ -795,7 +1098,8 @@ export function ClientDirectory({ user }) {
           </FilterSelect>
         </div>
         <details className="mt-3 rounded-lg border border-border bg-slate-50/70 px-3 py-2">
-          <summary className="cursor-pointer text-sm font-medium text-text-secondary focus-visible:outline-2 focus-visible:outline-primary">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-text-secondary focus-visible:outline-2 focus-visible:outline-primary">
+            <SlidersHorizontal size={15} aria-hidden="true" />
             Additional filters
           </summary>
           <div className="mt-3 grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -1139,10 +1443,11 @@ export function ClientDirectory({ user }) {
         </div>
       )}
       <Modal
-        title="New client"
+        title="Create new client"
+        subtitle="Add a new client to your portfolio. Complete the steps to set up the client profile."
         open={creating}
         onClose={closeCreate}
-        width="max-w-5xl"
+        width="max-w-6xl"
       >
         <ClientEditor
           action={action}
@@ -1423,7 +1728,10 @@ export function ClientDirectory({ user }) {
                 {visibleColumns.includes('activity') && (
                   <th scope="col">Last activity</th>
                 )}
-                <th scope="col">Action</th>
+                {visibleColumns.includes('followUp') && (
+                  <th scope="col">Next follow-up</th>
+                )}
+                <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -1473,16 +1781,37 @@ export function ClientDirectory({ user }) {
                     </td>
                   )}
                   <td>
-                    <Link
-                      className="cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-primary underline underline-offset-4 hover:text-primary-hover"
-                      to={
-                        '/clients/' +
-                        item.id +
-                        (item.archivedAt ? '?archived=true' : '')
-                      }
-                    >
-                      {item.name}
-                    </Link>
+                    <div className="flex min-w-48 items-center gap-2.5">
+                      <InitialsAvatar
+                        name={item.name}
+                        tone={
+                          item.status === 'paused'
+                            ? 'gold'
+                            : item.health?.status === 'red'
+                              ? 'plum'
+                              : 'green'
+                        }
+                      />
+                      <span className="grid min-w-0 gap-0.5">
+                        <Link
+                          className="truncate font-semibold text-text-primary underline-offset-2 hover:text-primary hover:underline"
+                          to={
+                            '/clients/' +
+                            item.id +
+                            (item.archivedAt ? '?archived=true' : '')
+                          }
+                        >
+                          {item.name}
+                        </Link>
+                        <span className="truncate text-xs text-muted">
+                          {[item.industry, item.subIndustry]
+                            .filter(Boolean)
+                            .join(' · ') ||
+                            item.clientRef ||
+                            '—'}
+                        </span>
+                      </span>
+                    </div>
                   </td>
                   {visibleColumns.includes('clientRef') && (
                     <td>{item.clientRef}</td>
@@ -1511,17 +1840,15 @@ export function ClientDirectory({ user }) {
                     can(user, 'clients', 'health.view') && (
                       <td>
                         {item.health ? (
-                          <Badge
-                            tone={
-                              item.health.status === 'green'
-                                ? 'success'
-                                : item.health.status === 'amber'
-                                  ? 'warning'
-                                  : 'danger'
-                            }
-                          >
-                            {item.health.score} · {humanize(item.health.status)}
-                          </Badge>
+                          <span className="inline-flex items-center gap-2">
+                            <HealthRing
+                              score={item.health.score}
+                              status={item.health.status}
+                            />
+                            <span className="text-sm font-medium tabular-nums">
+                              {item.health.score}%
+                            </span>
+                          </span>
                         ) : (
                           '—'
                         )}
@@ -1529,26 +1856,61 @@ export function ClientDirectory({ user }) {
                     )}
                   {visibleColumns.includes('status') && (
                     <td>
-                      <Badge
-                        tone={
-                          item.archivedAt
-                            ? 'neutral'
-                            : item.status === 'active'
-                              ? 'success'
-                              : item.status === 'paused'
-                                ? 'warning'
-                                : 'neutral'
-                        }
+                      <StatusPill
+                        status={item.archivedAt ? 'archived' : item.status}
                       >
                         {item.archivedAt ? 'Archived' : humanize(item.status)}
-                      </Badge>
+                      </StatusPill>
                     </td>
                   )}
                   {visibleColumns.includes('owner') && (
-                    <td>{item.ownerName || 'Unassigned'}</td>
+                    <td>
+                      <span className="inline-flex items-center gap-2">
+                        <InitialsAvatar
+                          name={item.ownerName || 'Unassigned'}
+                          size="xs"
+                        />
+                        <span>{item.ownerName || 'Unassigned'}</span>
+                      </span>
+                    </td>
                   )}
                   {visibleColumns.includes('services') && (
-                    <td>{item.serviceCount ?? 0}</td>
+                    <td>
+                      {can(user, 'services', 'view') &&
+                      item.serviceCount != null ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          {item.serviceNames?.[0] ? (
+                            <Badge tone="primary">{item.serviceNames[0]}</Badge>
+                          ) : (
+                            <span className="text-muted">None</span>
+                          )}
+                          {item.serviceCount > 1 && (
+                            <Badge tone="neutral">
+                              +{item.serviceCount - 1}
+                            </Badge>
+                          )}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  )}
+                  {visibleColumns.includes('followUp') && (
+                    <td
+                      className={
+                        item.nextFollowUpAt &&
+                        item.nextFollowUpAt <
+                          new Date().toISOString().slice(0, 10)
+                          ? 'font-medium text-danger'
+                          : ''
+                      }
+                    >
+                      {item.nextFollowUpAt
+                        ? new Date(
+                            `${item.nextFollowUpAt}T00:00:00`,
+                          ).toLocaleDateString()
+                        : '—'}
+                    </td>
                   )}
                   {visibleColumns.includes('projects') && (
                     <td>{item.projectCount ?? 0}</td>
@@ -1561,26 +1923,111 @@ export function ClientDirectory({ user }) {
                     </td>
                   )}
                   <td>
-                    <Link
-                      className="font-medium text-primary underline underline-offset-2 hover:text-primary-hover"
-                      to={`/clients/${item.id}${item.archivedAt ? '?archived=true' : ''}`}
-                    >
-                      Open
-                    </Link>
+                    <div className="flex items-center gap-1">
+                      <Link
+                        aria-label={`View ${item.name}`}
+                        className="grid size-8 place-items-center rounded-lg text-text-secondary hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                        to={`/clients/${item.id}${item.archivedAt ? '?archived=true' : ''}`}
+                      >
+                        <Eye size={16} />
+                      </Link>
+                      {can(user, 'clients', 'edit') && !item.archivedAt && (
+                        <button
+                          type="button"
+                          aria-label={`Edit ${item.name}`}
+                          className="grid size-8 place-items-center rounded-lg text-text-secondary hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setEditingClient(item);
+                          }}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                      )}
+                      <details className="relative">
+                        <summary
+                          aria-label={`More actions for ${item.name}`}
+                          className="grid size-8 cursor-pointer list-none place-items-center rounded-lg text-text-secondary hover:bg-primary-soft hover:text-primary"
+                        >
+                          <MoreHorizontal size={17} />
+                        </summary>
+                        <div className="absolute right-0 z-20 mt-1 grid min-w-36 gap-1 rounded-xl border border-border bg-white p-1.5 shadow-lg">
+                          <Link
+                            className="rounded-lg px-3 py-2 text-sm hover:bg-primary-soft"
+                            to={`/clients/${item.id}${item.archivedAt ? '?archived=true' : ''}`}
+                          >
+                            Open profile
+                          </Link>
+                          {!item.archivedAt &&
+                            can(user, 'clients', 'delete') && (
+                              <button
+                                type="button"
+                                className="rounded-lg px-3 py-2 text-left text-sm text-danger hover:bg-danger-soft"
+                                onClick={async (event) => {
+                                  event.stopPropagation();
+                                  const confirmed = await requestConfirmation({
+                                    title: 'Archive client?',
+                                    message: `${item.name} will be archived and can be restored later.`,
+                                    confirmLabel: 'Archive client',
+                                  });
+                                  if (confirmed)
+                                    void bulkAction.run(
+                                      () => api.delete(`/clients/${item.id}`),
+                                      'Client archived.',
+                                      () =>
+                                        setDirectoryRevision(
+                                          (value) => value + 1,
+                                        ),
+                                    );
+                                }}
+                              >
+                                Archive
+                              </button>
+                            )}
+                          {item.archivedAt &&
+                            can(user, 'clients', 'restore') && (
+                              <button
+                                type="button"
+                                className="rounded-lg px-3 py-2 text-left text-sm text-primary hover:bg-primary-soft"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void bulkAction.run(
+                                    () =>
+                                      api.post(
+                                        `/clients/${item.id}/restore`,
+                                        {},
+                                      ),
+                                    'Client restored.',
+                                    () =>
+                                      setDirectoryRevision(
+                                        (value) => value + 1,
+                                      ),
+                                  );
+                                }}
+                              >
+                                Restore
+                              </button>
+                            )}
+                        </div>
+                      </details>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </Table>
+          <ClientPageControls
+            page={page}
+            pages={Math.max(
+              1,
+              Math.ceil((total ?? 0) / (resultPageSize ?? pageSize)),
+            )}
+            total={total ?? 0}
+            pageSize={resultPageSize ?? pageSize}
+            onPageChange={(nextPage) => change({ page: nextPage })}
+            onPageSizeChange={(size) => change({ page: 1, pageSize: size })}
+          />
         </Card>
-      )}
-      {directory.data && (page > 1 || total > pageSize) && (
-        <Pagination
-          page={page}
-          pages={Math.max(1, Math.ceil(total / pageSize))}
-          onPageChange={(nextPage) => change({ page: nextPage })}
-          label="Client directory pages"
-        />
       )}
     </>
   );

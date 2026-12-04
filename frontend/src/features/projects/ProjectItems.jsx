@@ -130,9 +130,15 @@ function ItemForm({
   );
 }
 
-export function ProjectItems({ project, user, tab, refreshProject }) {
+export function ProjectItems({
+  project,
+  user,
+  tab,
+  refreshProject,
+  initialCreate = false,
+}) {
   const [revision, setRevision] = useState(0);
-  const [selection, setSelection] = useState(null);
+  const [selection, setSelection] = useState(initialCreate ? {} : null);
   const [waitingFor, setWaitingFor] = useState(null);
   const single = tab === 'milestones' ? 'milestone' : 'deliverable';
   const base = '/projects/' + project.id;

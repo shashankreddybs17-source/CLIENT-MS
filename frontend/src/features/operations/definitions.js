@@ -60,7 +60,9 @@ export const modules = {
     fields: [
       title,
       description,
+      when('startsAt', 'Start date'),
       reference('assigneeId', 'Assigned to', 'people'),
+      reference('collaborators', 'Collaborators', 'people', false, true),
       reference('parentId', 'Parent task (subtask only)', 'tasks'),
       reference('dependencies', 'Depends on', 'tasks', false, true),
       choose(
@@ -71,6 +73,7 @@ export const modules = {
       ),
       choose('status', 'Status', taskStatuses, 'todo'),
       when('dueAt', 'Deadline'),
+      field('tags', 'Tags', 'tags'),
       choose('recurrence', 'Repeat', ['none', ...frequencies], 'none'),
       when('recurrenceUntil', 'Repeat until'),
       field('recurrencePaused', 'Pause recurring task', 'checkbox'),
@@ -128,6 +131,11 @@ export const modules = {
       ),
       field('subCategory', 'Subcategory', 'text'),
       when('performedAt', 'Performed at', true),
+      field('hours', 'Hours', 'number', {
+        min: 0.01,
+        max: 1000,
+        step: 0.25,
+      }),
       field('units', 'Units delivered', 'number', {
         min: 1,
         required: true,

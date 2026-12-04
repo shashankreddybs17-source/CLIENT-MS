@@ -7,9 +7,13 @@ import {
   PageHeading,
   Button,
   Table,
-  Pagination,
   Badge,
   Modal,
+  KpiCard,
+  CountTabs,
+  ProgressBar,
+  InitialsAvatar,
+  StatusPill,
   FilterChip,
   FilterToolbar,
   DebouncedSearch,
@@ -23,7 +27,19 @@ import { humanize } from '../operations/definitions.js';
 import { showDate, useAction } from '../operations/shared.jsx';
 import { ProjectForm, projectStatuses } from './ProjectForm.jsx';
 import { ProjectTemplates } from './ProjectTemplates.jsx';
-import { CalendarRange } from 'lucide-react';
+import {
+  AlertTriangle,
+  CalendarClock,
+  CalendarRange,
+  CheckCircle2,
+  CirclePause,
+  Clock3,
+  Download,
+  FolderKanban,
+  LayoutGrid,
+  List as ListIcon,
+  SlidersHorizontal,
+} from 'lucide-react';
 
 const statusChoices = ['all', ...projectStatuses, 'archived'];
 const projectStatusTone = (status) =>
@@ -43,16 +59,27 @@ export function ProjectDirectory({ user }) {
   const [managingTemplates, setManagingTemplates] = useState(false);
   const [view, setView] = useState('list');
   const [density, setDensity] = useState('compact');
+  const [showColumns, setShowColumns] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState({
+    health: true,
+    progress: true,
+    milestone: true,
+    dueDate: true,
+  });
   const requested = Number(params.get('page'));
   const page =
     Number.isInteger(requested) && requested > 0 && requested <= 1_000_000
       ? requested
       : 1;
+  const requestedSize = Number(params.get('pageSize'));
+  const pageSize = [10, 20, 50].includes(requestedSize) ? requestedSize : 20;
   const rawStatus = params.get('status');
   const filters = {
     page,
+    pageSize,
     search: params.get('search') ?? '',
     status: statusChoices.includes(rawStatus) ? rawStatus : 'all',
+    overdue: params.get('overdue') === 'yes' ? 'yes' : 'all',
     clientId: params.get('clientId') ?? '',
     staffId: params.get('staffId') ?? '',
     health: params.get('health') ?? 'all',
@@ -66,17 +93,23 @@ export function ProjectDirectory({ user }) {
           ['health', 'sort'].includes(key) &&
           !can(user, 'projects', 'health.view')
         ) &&
+        !(key === 'status' && value === 'all') &&
+        !(key === 'overdue' && value === 'all') &&
+        !(key === 'pageSize' && value === 20) &&
         !(key === 'health' && value === 'all') &&
         !(key === 'sort' && value === 'name'),
     ),
   );
   const resource = useResource('/projects/directory?' + apiQuery);
+  const portfolio = useResource('/projects/portfolio');
   const options = useResource('/projects/options');
   const templates = useResource(
     can(user, 'projects', 'templates.view') ? '/projects/templates' : null,
   );
   const action = useAction();
-  const { items, total, pageSize } = resource.data ?? {};
+  const { items, total } = resource.data ?? {};
+  const portfolioCounts = portfolio.data;
+  const activeTab = params.get('tab') ?? 'all';
 
   function change(values) {
     const next = { ...filters, page: 1, ...values };
@@ -86,12 +119,101 @@ export function ProjectDirectory({ user }) {
           ([key, value]) =>
             value &&
             !(key === 'page' && value === 1) &&
+            !(key === 'pageSize' && value === 20) &&
             !(key === 'status' && value === 'all') &&
             !(key === 'health' && value === 'all') &&
+            !(key === 'overdue' && value === 'all') &&
             !(key === 'sort' && value === 'name'),
         ),
       ),
     );
+  }
+
+  function changeTab(tab) {
+    const next = { ...filters, page: 1 };
+    if (tab === 'mine') {
+      next.staffId = user?.id ?? '';
+      next.status = 'all';
+      next.health = 'all';
+    } else if (tab === 'at_risk') {
+      next.staffId = '';
+      next.status = 'all';
+      next.health = 'red';
+    } else if (tab === 'archived') {
+      next.staffId = '';
+      next.status = 'archived';
+      next.health = 'all';
+      next.overdue = 'all';
+    } else if (tab === 'overdue') {
+      next.staffId = '';
+      next.status = 'all';
+      next.health = 'all';
+      next.overdue = 'yes';
+    } else {
+      next.staffId = '';
+      next.status = tab === 'all' ? 'all' : tab;
+      next.health = 'all';
+      next.overdue = 'all';
+    }
+    const query = Object.fromEntries(
+      Object.entries(next).filter(
+        ([key, value]) =>
+          value &&
+          !(key === 'page' && value === 1) &&
+          !(key === 'pageSize' && value === 20) &&
+          !(key === 'status' && value === 'all') &&
+          !(key === 'health' && value === 'all') &&
+          !(key === 'overdue' && value === 'all') &&
+          !(key === 'sort' && value === 'name'),
+      ),
+    );
+    if (tab !== 'all') query.tab = tab;
+    setParams(query);
+  }
+
+  const stats = [
+    { key: 'total', label: 'Total', icon: FolderKanban, tone: 'primary' },
+    { key: 'active', label: 'Active', icon: CheckCircle2, tone: 'success' },
+    { key: 'planned', label: 'Planned', icon: Clock3, tone: 'info' },
+    { key: 'onHold', label: 'On hold', icon: CirclePause, tone: 'warning' },
+    {
+      key: 'completed',
+      label: 'Completed',
+      icon: CheckCircle2,
+      tone: 'success',
+    },
+    { key: 'overdue', label: 'Overdue', icon: AlertTriangle, tone: 'danger' },
+    { key: 'atRisk', label: 'At risk', icon: AlertTriangle, tone: 'warning' },
+    { key: 'dueSoon', label: 'Due soon', icon: CalendarClock, tone: 'gold' },
+  ];
+
+  function exportCurrentPage() {
+    const columns = [
+      'name',
+      'code',
+      'clientName',
+      'status',
+      'priority',
+      'dueAt',
+    ];
+    const csv = [
+      columns.join(','),
+      ...(items ?? []).map((item) =>
+        columns
+          .map(
+            (column) => `"${String(item[column] ?? '').replaceAll('"', '""')}"`,
+          )
+          .join(','),
+      ),
+    ].join('\r\n');
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'projects-current-page.csv';
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
 
   return (
@@ -124,6 +246,60 @@ export function ProjectDirectory({ user }) {
             </div>
           )
         }
+      />
+      <section
+        aria-label="Project portfolio totals"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        {stats.map(({ key, ...stat }) => (
+          <KpiCard
+            key={key}
+            {...stat}
+            value={portfolio.pending ? '…' : (portfolioCounts?.[key] ?? '—')}
+          />
+        ))}
+      </section>
+      <CountTabs
+        label="Project directory views"
+        value={activeTab}
+        onChange={changeTab}
+        tabs={[
+          {
+            value: 'all',
+            label: 'All projects',
+            count: portfolioCounts?.total,
+          },
+          {
+            value: 'mine',
+            label: 'My projects',
+            count: portfolioCounts?.myProjects,
+          },
+          { value: 'active', label: 'Active', count: portfolioCounts?.active },
+          ...(can(user, 'projects', 'health.view')
+            ? [
+                {
+                  value: 'at_risk',
+                  label: 'At risk',
+                  count: portfolioCounts?.atRisk,
+                },
+              ]
+            : []),
+          {
+            value: 'overdue',
+            label: 'Overdue',
+            count: portfolioCounts?.overdue,
+          },
+          {
+            value: 'completed',
+            label: 'Completed',
+            count: portfolioCounts?.completed,
+          },
+          {
+            value: 'archived',
+            label: 'Archived',
+            count: portfolioCounts?.archived,
+          },
+        ]}
       />
       <FilterToolbar>
         <DebouncedSearch
@@ -201,8 +377,9 @@ export function ProjectDirectory({ user }) {
         >
           <Button
             type="button"
-            variant={view === 'list' ? 'secondary' : 'quiet'}
+            variant={view === 'list' ? 'primary' : 'quiet'}
             className="min-h-8 px-2.5 text-xs"
+            icon={ListIcon}
             aria-pressed={view === 'list'}
             onClick={() => setView('list')}
           >
@@ -210,8 +387,9 @@ export function ProjectDirectory({ user }) {
           </Button>
           <Button
             type="button"
-            variant={view === 'board' ? 'secondary' : 'quiet'}
+            variant={view === 'board' ? 'primary' : 'quiet'}
             className="min-h-8 px-2.5 text-xs"
+            icon={LayoutGrid}
             aria-pressed={view === 'board'}
             onClick={() => setView('board')}
           >
@@ -219,7 +397,7 @@ export function ProjectDirectory({ user }) {
           </Button>
           <Button
             type="button"
-            variant={view === 'timeline' ? 'secondary' : 'quiet'}
+            variant={view === 'timeline' ? 'primary' : 'quiet'}
             className="min-h-8 px-2.5 text-xs"
             aria-pressed={view === 'timeline'}
             icon={CalendarRange}
@@ -228,8 +406,28 @@ export function ProjectDirectory({ user }) {
             Timeline
           </Button>
         </div>
+        {can(user, 'projects', 'export') && (
+          <Button
+            type="button"
+            variant="secondary"
+            icon={Download}
+            aria-label="Export projects"
+            title="Export current page"
+            onClick={exportCurrentPage}
+          />
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          icon={SlidersHorizontal}
+          aria-expanded={showColumns}
+          onClick={() => setShowColumns((open) => !open)}
+        >
+          Columns
+        </Button>
         {(filters.search ||
           filters.status !== 'all' ||
+          filters.overdue !== 'all' ||
           filters.clientId ||
           filters.staffId ||
           filters.health !== 'all') && (
@@ -244,6 +442,7 @@ export function ProjectDirectory({ user }) {
                 clientId: '',
                 staffId: '',
                 health: 'all',
+                overdue: 'all',
                 sort: 'name',
               })
             }
@@ -253,6 +452,7 @@ export function ProjectDirectory({ user }) {
         )}
       </FilterToolbar>
       {(filters.status !== 'all' ||
+        filters.overdue !== 'all' ||
         filters.clientId ||
         filters.staffId ||
         filters.health !== 'all') && (
@@ -262,6 +462,13 @@ export function ProjectDirectory({ user }) {
               label="Status"
               value={humanize(filters.status)}
               onRemove={() => change({ status: 'all' })}
+            />
+          )}
+          {filters.overdue === 'yes' && (
+            <FilterChip
+              label="Deadline"
+              value="Overdue"
+              onRemove={() => change({ overdue: 'all' })}
             />
           )}
           {filters.clientId && (
@@ -295,33 +502,121 @@ export function ProjectDirectory({ user }) {
           )}
         </div>
       )}
+      {showColumns && (
+        <Card title="Visible project columns" className="max-w-md shadow-sm">
+          <div className="flex flex-wrap gap-x-5 gap-y-3">
+            {[
+              ['health', 'Health'],
+              ['progress', 'Progress'],
+              ['milestone', 'Next milestone'],
+              ['dueDate', 'Due date'],
+            ].map(([key, label]) => (
+              <label
+                key={key}
+                className="inline-flex items-center gap-2 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  checked={visibleColumns[key]}
+                  onChange={(event) =>
+                    setVisibleColumns((current) => ({
+                      ...current,
+                      [key]: event.target.checked,
+                    }))
+                  }
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </Card>
+      )}
       <Modal
         title="New project"
+        subtitle="Create a project and set up its initial delivery plan."
         open={creating}
         onClose={() => setCreating(false)}
         width="max-w-4xl"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setCreating(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="new-project-form"
+              variant="primary"
+              disabled={action.busy}
+            >
+              {action.busy ? 'Creating…' : 'Create Project'}
+            </Button>
+          </>
+        }
       >
         <ProjectForm
+          modalLayout
           action={action}
           clients={options.data?.clients}
+          services={options.data?.services}
+          staff={options.data?.staff}
           templates={templates.data ?? []}
           allowNotes={can(user, 'projects', 'view_internal_notes')}
+          allowFiles={can(user, 'files', 'create')}
           save={(payload) =>
             action.run(
               async () => {
-                const { templateId, ...fields } = payload;
+                const {
+                  templateId,
+                  teamMemberIds = [],
+                  milestones = [],
+                  attachments = [],
+                  ...fields
+                } = payload;
                 const created = await api.post('/projects', fields);
                 if (templateId)
                   await api.post(
                     `/projects/${created.data.id}/templates/${templateId}/apply`,
                   );
+                if (can(user, 'projects', 'edit')) {
+                  for (const staffId of teamMemberIds) {
+                    if (staffId !== fields.managerId && staffId !== user.id)
+                      await api.post(`/projects/${created.data.id}/team`, {
+                        userId: staffId,
+                      });
+                  }
+                  for (const milestone of milestones)
+                    await api.post(
+                      `/projects/${created.data.id}/milestones`,
+                      milestone,
+                    );
+                }
+                for (const file of attachments) {
+                  if (!file?.size) continue;
+                  const data = new FormData();
+                  data.set('file', file);
+                  data.set(
+                    'metadata',
+                    JSON.stringify({
+                      clientId: created.data.clientId,
+                      projectId: created.data.id,
+                      name: file.name,
+                      description: '',
+                      category: 'Project attachment',
+                      tags: [],
+                    }),
+                  );
+                  await api.post('/files', data);
+                }
                 return created;
               },
               'Project created.',
               ({ data }) => navigate('/projects/' + data.id),
             )
           }
-          cancel={() => setCreating(false)}
         />
       </Modal>
       <Modal
@@ -335,7 +630,12 @@ export function ProjectDirectory({ user }) {
         />
       </Modal>
       <Notice error={resource.error || options.error} />
-      {resource.pending && <Notice>Loading projects…</Notice>}
+      {resource.pending && (
+        <Card className="grid gap-3" aria-label="Loading projects">
+          <div className="h-5 animate-pulse rounded bg-primary-soft" />
+          <div className="h-40 animate-pulse rounded-xl bg-primary-soft/60" />
+        </Card>
+      )}
       {items?.length === 0 && (
         <EmptyState>No projects match these filters.</EmptyState>
       )}
@@ -351,11 +651,15 @@ export function ProjectDirectory({ user }) {
                 {[
                   'Project',
                   'Client',
-                  ...(can(user, 'projects', 'health.view') ? ['Health'] : []),
-                  'Progress',
+                  ...(can(user, 'projects', 'health.view') &&
+                  visibleColumns.health
+                    ? ['Health']
+                    : []),
+                  ...(visibleColumns.progress ? ['Progress'] : []),
                   'Status',
-                  'Next milestone',
-                  'Due date',
+                  ...(visibleColumns.milestone ? ['Next milestone'] : []),
+                  ...(visibleColumns.dueDate ? ['Due date'] : []),
+                  'Owner',
                 ].map((label) => (
                   <th key={label} scope="col">
                     {label}
@@ -400,41 +704,83 @@ export function ProjectDirectory({ user }) {
                         (item.archivedAt ? '?archived=true' : '')
                       }
                     >
-                      {item.name}
+                      <span className="grid">
+                        <span>{item.name}</span>
+                        <span className="text-xs font-normal text-muted">
+                          {item.code}
+                        </span>
+                      </span>
                     </Link>
                   </td>
                   <td>{item.clientName || '—'}</td>
-                  {can(user, 'projects', 'health.view') && (
-                    <>
-                      <td>
-                        <Badge
-                          tone={
-                            item.health?.status === 'red'
-                              ? 'danger'
-                              : item.health?.status === 'amber'
-                                ? 'warning'
-                                : 'success'
-                          }
-                        >
-                          {item.health?.status
-                            ? `${humanize(item.health.status)} · ${item.health.score}`
-                            : '—'}
-                        </Badge>
-                      </td>
-                    </>
+                  {can(user, 'projects', 'health.view') &&
+                    visibleColumns.health && (
+                      <>
+                        <td>
+                          <div className="flex items-center gap-2">
+                            <Badge
+                              tone={
+                                item.health?.status === 'red'
+                                  ? 'danger'
+                                  : item.health?.status === 'amber'
+                                    ? 'warning'
+                                    : 'success'
+                              }
+                            >
+                              {item.health?.status === 'red'
+                                ? 'At risk'
+                                : item.health?.status === 'amber'
+                                  ? 'Needs attention'
+                                  : item.health?.status
+                                    ? 'On track'
+                                    : '—'}
+                            </Badge>
+                            {item.health?.score != null && (
+                              <span className="text-xs tabular-nums text-muted">
+                                {item.health.score}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </>
+                    )}
+                  {visibleColumns.progress && (
+                    <td className="min-w-32">
+                      <div className="flex items-center gap-2">
+                        <ProgressBar
+                          value={item.progress?.percent ?? 0}
+                          label={`${item.name} milestone progress`}
+                        />
+                        <span className="text-xs tabular-nums">
+                          {item.progress?.percent ?? 0}%
+                        </span>
+                      </div>
+                    </td>
                   )}
-                  <td>{item.progress?.percent ?? 0}%</td>
                   <td>
-                    <Badge
+                    <StatusPill
+                      status={item.archivedAt ? 'archived' : item.status}
                       tone={projectStatusTone(
                         item.archivedAt ? 'archived' : item.status,
                       )}
                     >
                       {item.archivedAt ? 'Archived' : humanize(item.status)}
-                    </Badge>
+                    </StatusPill>
                   </td>
-                  <td>{item.progress?.nextMilestone?.name ?? '—'}</td>
-                  <td>{showDate(item.dueAt)}</td>
+                  {visibleColumns.milestone && (
+                    <td>{item.progress?.nextMilestone?.name ?? '—'}</td>
+                  )}
+                  {visibleColumns.dueDate && <td>{showDate(item.dueAt)}</td>}
+                  <td>
+                    {item.ownerName ? (
+                      <span className="flex items-center gap-2">
+                        <InitialsAvatar name={item.ownerName} size="xs" />
+                        {item.ownerName}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted">Unassigned</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -510,13 +856,85 @@ export function ProjectDirectory({ user }) {
       {items?.length > 0 && view === 'timeline' && (
         <ProjectTimeline items={items} />
       )}
-      {resource.data && (page > 1 || total > pageSize) && (
-        <Pagination
-          page={page}
-          pages={Math.max(1, Math.ceil(total / pageSize))}
-          onPageChange={(nextPage) => change({ page: nextPage })}
-          label="Project directory pages"
-        />
+      {resource.data && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3">
+          <p className="m-0 text-sm text-text-secondary">
+            Showing {total ? (page - 1) * pageSize + 1 : 0}–
+            {Math.min(page * pageSize, total)} of {total} projects
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs text-text-secondary">
+              Rows per page
+              <select
+                aria-label="Rows per page"
+                className="min-h-9 rounded-lg border border-border bg-white px-2 text-sm text-text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                value={pageSize}
+                onChange={(event) =>
+                  change({ pageSize: Number(event.target.value) })
+                }
+              >
+                {[10, 20, 50].map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(() => {
+              const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize));
+              const visible = Array.from(
+                { length: pages },
+                (_, index) => index + 1,
+              ).filter(
+                (number) =>
+                  number === 1 ||
+                  number === pages ||
+                  Math.abs(number - page) <= 1,
+              );
+              return (
+                <nav
+                  aria-label="Project directory pages"
+                  className="flex items-center gap-1"
+                >
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="min-h-9 px-3"
+                    disabled={page <= 1}
+                    onClick={() => change({ page: page - 1 })}
+                  >
+                    Previous
+                  </Button>
+                  {visible.map((number, index) => (
+                    <span key={number} className="flex items-center gap-1">
+                      {index > 0 && visible[index - 1] !== number - 1 && (
+                        <span className="px-1 text-muted">…</span>
+                      )}
+                      <button
+                        type="button"
+                        aria-current={page === number ? 'page' : undefined}
+                        aria-label={`Page ${number}`}
+                        onClick={() => change({ page: number })}
+                        className={`grid size-9 place-items-center rounded-lg border text-sm tabular-nums focus-visible:outline-2 focus-visible:outline-primary ${page === number ? 'border-primary bg-primary text-white' : 'border-border bg-white text-text-secondary hover:bg-primary-soft'}`}
+                      >
+                        {number}
+                      </button>
+                    </span>
+                  ))}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="min-h-9 px-3"
+                    disabled={page >= pages}
+                    onClick={() => change({ page: page + 1 })}
+                  >
+                    Next
+                  </Button>
+                </nav>
+              );
+            })()}
+          </div>
+        </div>
       )}
     </>
   );

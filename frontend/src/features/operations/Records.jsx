@@ -42,6 +42,7 @@ import {
   scopeKey,
   scopeOf,
   scopeParams,
+  showDate,
   apiLink,
   showValue,
   useAction,
@@ -88,6 +89,7 @@ export function RecordEditor({
   onCreated,
   onSaved,
   initialValues = {},
+  compactWork = false,
 }) {
   const preset = modules[collection];
   const module = preset.module ?? collection;
@@ -124,7 +126,22 @@ export function RecordEditor({
                 )?.subcategories ?? [],
             }
           : descriptor,
-    );
+    )
+    .map((descriptor) => {
+      if (collection !== 'work') return descriptor;
+      if (descriptor.name === 'name')
+        return {
+          ...descriptor,
+          label: 'Work summary',
+          type: 'textarea',
+          maxLength: 120,
+        };
+      if (descriptor.name === 'performedAt')
+        return { ...descriptor, label: 'Work date', type: 'date' };
+      if (descriptor.name === 'description')
+        return { ...descriptor, label: 'Additional notes' };
+      return descriptor;
+    });
   const lookups = useLookups(
     module,
     scope,
@@ -235,6 +252,8 @@ export function RecordEditor({
     let body;
     try {
       body = formValues(event.currentTarget, fields);
+      if (collection === 'work' && body.performedAt)
+        body.performedAt = new Date(body.performedAt).toISOString();
       setFormError('');
     } catch (error) {
       setFormError(error.message);
@@ -303,9 +322,11 @@ export function RecordEditor({
 
   return (
     <Card className="grid gap-4">
-      <h2>
-        {editing ? 'Edit ' + preset.singular : 'Create ' + preset.singular}
-      </h2>
+      {!compactWork && (
+        <h2>
+          {editing ? 'Edit ' + preset.singular : 'Create ' + preset.singular}
+        </h2>
+      )}
       <form ref={editorForm} className="grid gap-4" onSubmit={submit}>
         {collection === 'work' && categoryResource.pending && (
           <Notice>Loading delivery categories…</Notice>
@@ -314,20 +335,57 @@ export function RecordEditor({
           disabled={collection === 'work' && categoryResource.pending}
           className="grid gap-3 border-0 p-0"
         >
-          <FormFields
-            key={record?.id}
-            fields={fields}
-            record={values}
-            lookups={lookups}
-            onFieldChange={(name, value) => {
-              if (name === 'category') {
-                setSelectedCategory(value);
-                const subcategory =
-                  editorForm.current?.elements.namedItem('subCategory');
-                if (subcategory) subcategory.value = '';
-              }
-            }}
-          />
+          {compactWork ? (
+            <>
+              <FormFields
+                key={record?.id}
+                fields={fields.filter(({ name }) =>
+                  ['name', 'performedAt', 'hours'].includes(name),
+                )}
+                record={values}
+                lookups={lookups}
+                className="grid gap-3 sm:grid-cols-2"
+              />
+              <details className="rounded-xl border border-border bg-page/50 p-3.5">
+                <summary className="cursor-pointer font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-primary">
+                  More details
+                </summary>
+                <FormFields
+                  key={(record?.id ?? 'new') + '-details'}
+                  className="mt-3"
+                  fields={fields.filter(
+                    ({ name }) =>
+                      !['name', 'performedAt', 'hours'].includes(name),
+                  )}
+                  record={values}
+                  lookups={lookups}
+                  onFieldChange={(name, value) => {
+                    if (name === 'category') {
+                      setSelectedCategory(value);
+                      const subcategory =
+                        editorForm.current?.elements.namedItem('subCategory');
+                      if (subcategory) subcategory.value = '';
+                    }
+                  }}
+                />
+              </details>
+            </>
+          ) : (
+            <FormFields
+              key={record?.id}
+              fields={fields}
+              record={values}
+              lookups={lookups}
+              onFieldChange={(name, value) => {
+                if (name === 'category') {
+                  setSelectedCategory(value);
+                  const subcategory =
+                    editorForm.current?.elements.namedItem('subCategory');
+                  if (subcategory) subcategory.value = '';
+                }
+              }}
+            />
+          )}
         </fieldset>
         <Notice error={categoryResource.error} />
         <Notice error={formError} />
@@ -435,27 +493,42 @@ export function RecordEditor({
             )}
           </section>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            disabled={
-              action.busy ||
-              checkingConflicts ||
-              (collection === 'work' && categoryResource.pending)
-            }
-          >
-            {editing ? 'Save changes' : 'Create ' + preset.singular}
-          </Button>
-          <Button variant="quiet" type="button" onClick={close}>
-            Cancel
-          </Button>
-        </div>
+        {compactWork ? (
+          <div className="sticky bottom-0 -mx-4 mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+            <Button variant="quiet" type="button" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={action.busy || categoryResource.pending}
+              loading={action.busy}
+            >
+              Save entry
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              disabled={
+                action.busy ||
+                checkingConflicts ||
+                (collection === 'work' && categoryResource.pending)
+              }
+            >
+              {editing ? 'Save changes' : 'Create ' + preset.singular}
+            </Button>
+            <Button variant="quiet" type="button" onClick={close}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </form>
     </Card>
   );
 }
 
-function RecordDetails({
+export function RecordDetails({
   collection,
   record,
   user,
@@ -584,6 +657,7 @@ function RecordDetails({
             user={user}
             refresh={refresh}
             close={() => setEditing(false)}
+            compactWork={collection === 'work'}
           />
         )}
       </Modal>
@@ -928,7 +1002,7 @@ function WorkHistory({ record, user, refresh }) {
   );
 }
 
-function ScorecardsPanel({ clientId, user, refresh }) {
+export function ScorecardsPanel({ clientId, user, refresh }) {
   const [revision, setRevision] = useState(0);
   const [notes, setNotes] = useState({});
   const [monthKey, setMonthKey] = useState(() => {
@@ -1172,7 +1246,7 @@ function TaskChecklist({ record, user, refresh }) {
   );
 }
 
-function TaskSubtasks({ record, user, refresh }) {
+export function TaskSubtasks({ record, user, refresh }) {
   const subtasks = useResource(
     '/tasks/' + record.id + '/subtasks',
     record.updatedAt,
@@ -1221,7 +1295,7 @@ function TaskSubtasks({ record, user, refresh }) {
   );
 }
 
-function TaskActivity({ record }) {
+export function TaskActivity({ record }) {
   const activity = useResource(
     '/tasks/' + record.id + '/activity',
     record.updatedAt,
@@ -1249,7 +1323,7 @@ function TaskActivity({ record }) {
   );
 }
 
-function TaskCollaboration({ record, user, refresh }) {
+export function TaskCollaboration({ record, user, refresh }) {
   const [revision, setRevision] = useState(0);
   const [body, setBody] = useState('');
   const comments = useResource(
@@ -1350,6 +1424,49 @@ function TaskCollaboration({ record, user, refresh }) {
       )}
       <ActionNotice action={action} />
     </Card>
+  );
+}
+
+export function TaskMoreDetails({ record, user, refresh }) {
+  return (
+    <div className="grid gap-3">
+      <Card title="Schedule and recurrence" className="grid gap-3">
+        <dl className="m-0 grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <dt className="text-text-secondary">Repeat</dt>
+            <dd className="m-0 font-medium">
+              {humanize(record.recurrence ?? 'none')}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-text-secondary">Repeat until</dt>
+            <dd className="m-0 font-medium">
+              {record.recurrenceUntil
+                ? showDate(record.recurrenceUntil)
+                : 'No end date'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-text-secondary">Recurrence</dt>
+            <dd className="m-0 font-medium">
+              {record.recurrencePaused ? 'Paused' : 'Active'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-text-secondary">Extra work</dt>
+            <dd className="m-0 font-medium">
+              {record.extraWork ? 'Yes' : 'No'}
+            </dd>
+          </div>
+        </dl>
+      </Card>
+      <TaskSubtasks record={record} user={user} refresh={refresh} />
+      <TaskScopeLinks record={record} />
+      <TaskWorkload record={record} />
+      <TaskTimePanel record={record} user={user} refresh={refresh} />
+      <TaskSource record={record} />
+      <TaskOverride record={record} user={user} refresh={refresh} />
+    </div>
   );
 }
 

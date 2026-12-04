@@ -1,9 +1,20 @@
+import { useState } from 'react';
+import {
+  CalendarDays,
+  FilePlus2,
+  FolderPlus,
+  GripVertical,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import {
   Button,
   Field,
   Select,
   Badge,
   Card,
+  Input,
+  Textarea,
   requestConfirmation,
 } from '../../components/ui.jsx';
 import { field } from '../operations/definitions.js';
@@ -79,7 +90,21 @@ export function ProjectForm({
   templates = [],
   record,
   save,
+  modalLayout = false,
+  services = [],
+  staff = [],
+  allowFiles = false,
 }) {
+  const [selectedClient, setSelectedClient] = useState(record?.clientId ?? '');
+  const [goals, setGoals] = useState(record?.goals ?? []);
+  const [goalDraft, setGoalDraft] = useState('');
+  const [teamMembers, setTeamMembers] = useState([]);
+  const [milestones, setMilestones] = useState([]);
+  const [milestoneName, setMilestoneName] = useState('');
+  const [milestoneDate, setMilestoneDate] = useState('');
+  const [descriptionLength, setDescriptionLength] = useState(
+    record?.description?.length ?? 0,
+  );
   const notesFields = allowNotes
     ? [
         field('internalNotes', 'Internal notes', 'textarea', {
@@ -99,6 +124,330 @@ export function ProjectForm({
         templateId: new FormData(form).get('templateId'),
       }),
     });
+  }
+  if (modalLayout) {
+    function createProject(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const data = new FormData(form);
+      save({
+        ...formValues(form, [...dateFields, ...notesFields]),
+        name: String(data.get('name') ?? '').trim(),
+        description: String(data.get('description') ?? '').trim(),
+        status: String(data.get('status') ?? 'planned'),
+        priority: String(data.get('priority') ?? 'normal'),
+        clientId: String(data.get('clientId') ?? ''),
+        serviceId: String(data.get('serviceId') ?? '') || null,
+        managerId: String(data.get('managerId') ?? '') || null,
+        goals,
+        teamMemberIds: teamMembers,
+        milestones,
+        attachments: data.getAll('attachments'),
+        ...(data.get('templateId') && { templateId: data.get('templateId') }),
+      });
+    }
+    return (
+      <form
+        id="new-project-form"
+        onSubmit={createProject}
+        className="grid gap-4"
+      >
+        <Card className="grid gap-3 border-accent/50 bg-gradient-to-r from-primary-soft/60 to-white p-4">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-sidebar-active-text">
+              <FolderPlus size={19} />
+            </span>
+            <div>
+              <p className="m-0 font-display font-semibold">
+                Set up the project
+              </p>
+              <p className="m-0 text-sm text-text-secondary">
+                Choose a client and add the delivery details your team needs.
+              </p>
+            </div>
+          </div>
+          {templates.length > 0 && (
+            <Field label="Start from a project template">
+              <Select name="templateId" defaultValue="">
+                <option value="">Blank project</option>
+                {templates.map((template) => (
+                  <option key={template.id} value={template.id}>
+                    {template.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </Card>
+        <Card title="Project details" className="grid gap-3 p-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Project name">
+              <Input
+                name="name"
+                required
+                maxLength={160}
+                autoFocus
+                placeholder="Enter a project name"
+              />
+            </Field>
+            <Field label="Client">
+              <Select
+                name="clientId"
+                value={selectedClient}
+                onChange={(event) => setSelectedClient(event.target.value)}
+                required
+              >
+                <option value="">Choose a client</option>
+                {clients.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Service">
+              <Select name="serviceId" defaultValue="">
+                <option value="">No linked service</option>
+                {services
+                  .filter((service) => service.clientId === selectedClient)
+                  .map((service) => (
+                    <option key={service.id} value={service.id}>
+                      {service.name}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+            <Field label="Project manager">
+              <Select name="managerId" defaultValue="">
+                <option value="">Select a client team member</option>
+                {staff.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <FormFields
+              fields={detailsFields.filter(
+                ({ name }) => name !== 'description',
+              )}
+              record={record}
+            />
+            <Field label="Description">
+              <Textarea
+                name="description"
+                rows={3}
+                maxLength={500}
+                defaultValue={record?.description ?? ''}
+                onChange={(event) =>
+                  setDescriptionLength(event.target.value.length)
+                }
+                placeholder="Describe the project outcome"
+              />
+            </Field>
+            <p className="m-0 self-end text-right text-xs text-muted">
+              {descriptionLength}/500 characters
+            </p>
+            <FormFields fields={dateFields} record={record} />
+          </div>
+        </Card>
+        <Card title="Project goals" className="grid gap-3 p-4">
+          <div className="flex flex-wrap gap-2">
+            <Input
+              aria-label="New project goal"
+              value={goalDraft}
+              maxLength={300}
+              onChange={(event) => setGoalDraft(event.target.value)}
+              placeholder="Add a measurable goal"
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              icon={Plus}
+              onClick={() => {
+                const value = goalDraft.trim();
+                if (value && !goals.includes(value))
+                  setGoals([...goals, value]);
+                setGoalDraft('');
+              }}
+            >
+              Add goal
+            </Button>
+          </div>
+          {goals.length ? (
+            <ol className="m-0 grid gap-2 p-0">
+              {goals.map((goal, index) => (
+                <li
+                  key={`${goal}-${index}`}
+                  className="flex items-center gap-2 rounded-xl border border-border bg-page/70 p-2 text-sm"
+                >
+                  <GripVertical
+                    size={15}
+                    className="text-muted"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1">{goal}</span>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    icon={Trash2}
+                    aria-label={`Remove goal ${goal}`}
+                    onClick={() =>
+                      setGoals(
+                        goals.filter((_, itemIndex) => itemIndex !== index),
+                      )
+                    }
+                  />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="m-0 text-sm text-muted">No goals added.</p>
+          )}
+        </Card>
+        <Card title="Team members" className="grid gap-3 p-4">
+          <Field label="Add assigned staff">
+            <Select
+              aria-label="Add team member"
+              value=""
+              onChange={(event) => {
+                const id = event.target.value;
+                if (id && !teamMembers.includes(id))
+                  setTeamMembers([...teamMembers, id]);
+              }}
+            >
+              <option value="">Choose a client-assigned staff member</option>
+              {staff
+                .filter(({ id }) => !teamMembers.includes(id))
+                .map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            {teamMembers.map((id) => {
+              const person = staff.find((item) => item.id === id);
+              return (
+                <Badge key={id} tone="primary">
+                  {person?.name ?? 'Staff member'}{' '}
+                  <button
+                    className="ml-1 rounded px-1 focus-visible:outline-2 focus-visible:outline-primary"
+                    type="button"
+                    aria-label={`Remove ${person?.name ?? 'team member'}`}
+                    onClick={() =>
+                      setTeamMembers(
+                        teamMembers.filter((member) => member !== id),
+                      )
+                    }
+                  >
+                    ×
+                  </button>
+                </Badge>
+              );
+            })}
+          </div>
+        </Card>
+        <Card title="Milestones" className="grid gap-3 p-4">
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem_auto]">
+            <Field label="Milestone name">
+              <Input
+                value={milestoneName}
+                maxLength={160}
+                onChange={(event) => setMilestoneName(event.target.value)}
+                placeholder="Add a milestone"
+              />
+            </Field>
+            <Field label="Due date">
+              <Input
+                type="date"
+                value={milestoneDate}
+                onChange={(event) => setMilestoneDate(event.target.value)}
+              />
+            </Field>
+            <Button
+              className="self-end"
+              type="button"
+              variant="secondary"
+              icon={Plus}
+              onClick={() => {
+                const name = milestoneName.trim();
+                if (name)
+                  setMilestones([
+                    ...milestones,
+                    { name, dueAt: milestoneDate || null },
+                  ]);
+                setMilestoneName('');
+                setMilestoneDate('');
+              }}
+            >
+              Add milestone
+            </Button>
+          </div>
+          {milestones.length ? (
+            <ol className="m-0 grid gap-2 border-l-2 border-primary/20 pl-5">
+              {milestones.map((milestone, index) => (
+                <li
+                  key={`${milestone.name}-${index}`}
+                  className="flex items-center gap-2 rounded-xl border border-border bg-white p-2 text-sm"
+                >
+                  <CalendarDays size={15} className="text-primary" />
+                  <span className="min-w-0 flex-1">{milestone.name}</span>
+                  <span className="text-xs text-muted">
+                    {milestone.dueAt || 'No date'}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    icon={Trash2}
+                    aria-label={`Remove milestone ${milestone.name}`}
+                    onClick={() =>
+                      setMilestones(
+                        milestones.filter(
+                          (_, itemIndex) => itemIndex !== index,
+                        ),
+                      )
+                    }
+                  />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="m-0 text-sm text-muted">
+              Add milestones now or later from the project workspace.
+            </p>
+          )}
+        </Card>
+        {allowNotes && (
+          <Card title="Internal notes" className="grid gap-3 p-4">
+            <Field label="Notes visible to permitted staff only">
+              <Textarea name="internalNotes" maxLength={8000} rows={3} />
+            </Field>
+          </Card>
+        )}
+        {allowFiles && (
+          <Card title="File attachments" className="grid gap-3 p-4">
+            <Field
+              label="Project files"
+              hint="PDF, images, text, CSV and Office files · up to 8 MB per file"
+            >
+              <Input
+                type="file"
+                name="attachments"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.docx,.xlsx,.pptx"
+              />
+            </Field>
+            <p className="m-0 flex items-center gap-2 text-xs text-text-secondary">
+              <FilePlus2 size={15} />
+              Files are uploaded to the project after it is created.
+            </p>
+          </Card>
+        )}
+        <ActionNotice action={action} />
+      </form>
+    );
   }
   return (
     <Card className="grid gap-4">

@@ -2,6 +2,21 @@ import api from '../../api/client.js';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import {
+  AlertTriangle,
+  Activity as ActivityIcon,
+  ArrowLeft,
+  CalendarDays,
+  CheckCircle2,
+  Clock3,
+  Ellipsis,
+  FileText,
+  FolderKanban,
+  ListChecks,
+  Pencil,
+  Plus,
+  UsersRound,
+} from 'lucide-react';
+import {
   EmptyState,
   Notice,
   PageHeading,
@@ -12,6 +27,9 @@ import {
   Field,
   Input,
   Modal,
+  ProgressBar,
+  InitialsAvatar,
+  StatusPill,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -32,18 +50,20 @@ import {
 } from './ProjectForm.jsx';
 import { ProjectItems } from './ProjectItems.jsx';
 import { FileWorkspace } from '../operations/FileWorkspace.jsx';
+import { VersionLinks } from '../operations/FileWorkspace.jsx';
+import { RiskList } from '../risks/RiskWorkspace.jsx';
+import { TaskForm } from '../operations/TaskForm.jsx';
 
 const sections = [
   'overview',
   'milestones',
-  'deliverables',
-  'team',
-  'documents',
   'tasks',
-  'reports',
-  'snapshots',
+  'team',
+  'files',
   'activity',
+  'risks',
 ];
+const extraSections = ['reports', 'snapshots'];
 const projectStatusTone = (status) =>
   ({
     planned: 'neutral',
@@ -54,8 +74,16 @@ const projectStatusTone = (status) =>
     archived: 'neutral',
   })[status] ?? 'neutral';
 
-function Overview({ project, user, archived, refresh, afterArchive, health }) {
-  const [editing, setEditing] = useState(false);
+function Overview({
+  project,
+  user,
+  archived,
+  refresh,
+  afterArchive,
+  health,
+  editing,
+  setEditing,
+}) {
   const action = useAction(refresh);
   const profile = '/projects/' + project.id;
   const showNotes =
@@ -183,6 +211,11 @@ function Overview({ project, user, archived, refresh, afterArchive, health }) {
           )}
         </Card>
       )}
+      <ProjectOverviewWidgets
+        project={project}
+        user={user}
+        health={health.data}
+      />
       {can(user, 'projects', 'waiting.edit') && !archived && (
         <WaitingCard project={project} user={user} refresh={refresh} />
       )}
@@ -287,6 +320,361 @@ function Overview({ project, user, archived, refresh, afterArchive, health }) {
         </Card>
       )}
     </>
+  );
+}
+
+function ProjectOverviewWidgets({ project, user, health }) {
+  const scope = new URLSearchParams({
+    clientId: project.clientId,
+    projectId: project.id,
+  });
+  const taskQuery = new URLSearchParams({
+    ...Object.fromEntries(scope),
+    page: '1',
+    pageSize: '25',
+  });
+  const tasks = useResource('/tasks?' + taskQuery);
+  const team = useResource('/projects/' + project.id + '/team');
+  const milestones = useResource('/projects/' + project.id + '/milestones');
+  const deliverables = useResource('/projects/' + project.id + '/deliverables');
+  const files = useResource(
+    can(user, 'files', 'view') ? '/files?' + scope : null,
+  );
+  const activityQuery = new URLSearchParams({ page: '1', pageSize: '5' });
+  const activity = useResource(
+    '/projects/' + project.id + '/activity?' + activityQuery,
+  );
+  const risks = useResource(
+    can(user, 'risks', 'view')
+      ? '/risks?scopeType=project&scopeId=' + project.id
+      : null,
+  );
+  const taskRows =
+    tasks.data?.items ?? (Array.isArray(tasks.data) ? tasks.data : []);
+  const taskSummary = tasks.data?.summary ?? {};
+  const milestoneRows = Array.isArray(milestones.data) ? milestones.data : [];
+  const deliverableRows = Array.isArray(deliverables.data)
+    ? deliverables.data
+    : [];
+  const teamRows = team.data?.assigned ?? [];
+  const deadlineRows = [
+    ...milestoneRows.map((item) => ({ ...item, kind: 'Milestone' })),
+    ...deliverableRows.map((item) => ({ ...item, kind: 'Deliverable' })),
+  ]
+    .filter((item) => item.status !== 'done' && item.dueAt)
+    .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))
+    .slice(0, 4);
+  const recentFiles = (files.data ?? []).slice(0, 4);
+  const recentActivity = activity.data?.items ?? [];
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-3">
+      <Card title="Project summary" icon={FolderKanban} className="h-full">
+        <p className="whitespace-pre-wrap text-sm text-text-secondary">
+          {project.description || 'No project description has been added.'}
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <StatusPill status={project.status} />
+          <Badge
+            tone={
+              project.priority === 'urgent' || project.priority === 'high'
+                ? 'warning'
+                : 'neutral'
+            }
+          >
+            {humanize(project.priority)} priority
+          </Badge>
+          {health && (
+            <Badge
+              tone={
+                health.status === 'red'
+                  ? 'danger'
+                  : health.status === 'amber'
+                    ? 'warning'
+                    : 'success'
+              }
+            >
+              {humanize(health.status)} health
+            </Badge>
+          )}
+        </div>
+        {project.goals?.length > 0 && (
+          <div className="mt-4">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+              Goals
+            </p>
+            <ul className="m-0 grid gap-1 pl-5 text-sm">
+              {project.goals.slice(0, 4).map((goal) => (
+                <li key={goal}>{goal}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Card>
+      <Card title="Key metrics" icon={ListChecks} className="h-full">
+        {tasks.error && <Notice error={tasks.error} />}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4">
+          {[
+            ['Total tasks', taskSummary.total],
+            ['Completed', taskSummary.done],
+            ['In progress', taskSummary.inProgress],
+            ['Pending', taskSummary.todo],
+          ].map(([label, value]) => (
+            <div
+              key={label}
+              className="rounded-xl border border-border bg-page/70 p-3"
+            >
+              <p className="m-0 text-xs text-text-secondary">{label}</p>
+              <p className="mb-0 mt-1 font-display text-2xl font-semibold tabular-nums">
+                {value ?? '—'}
+              </p>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <Card
+        title={`Milestones · ${milestoneRows.filter(({ status }) => status === 'done').length}/${milestoneRows.length}`}
+        icon={CheckCircle2}
+        action={
+          <Link
+            to="?tab=milestones"
+            className="text-sm font-semibold text-primary"
+          >
+            View all
+          </Link>
+        }
+        className="h-full"
+      >
+        {milestones.error && <Notice error={milestones.error} />}
+        {milestones.pending && (
+          <div className="h-20 animate-pulse rounded-xl bg-primary-soft/60" />
+        )}
+        {milestoneRows.length ? (
+          <ol className="m-0 grid gap-3 border-l-2 border-primary/20 pl-5">
+            {milestoneRows.slice(0, 5).map((item) => (
+              <li key={item.id} className="relative grid gap-1">
+                <span
+                  className={`absolute -left-[1.55rem] top-1 size-3 rounded-full border-2 border-white ${item.status === 'done' ? 'bg-success' : item.overdue ? 'bg-danger' : 'bg-primary'}`}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">{item.name}</span>
+                  <StatusPill
+                    status={item.status}
+                    tone={
+                      item.overdue
+                        ? 'danger'
+                        : item.status === 'done'
+                          ? 'success'
+                          : 'neutral'
+                    }
+                  />
+                </div>
+                <span className="text-xs text-muted">
+                  {showDate(item.dueAt)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          !milestones.pending && (
+            <EmptyState>No milestones have been added.</EmptyState>
+          )
+        )}
+      </Card>
+      <Card
+        title="Recent tasks"
+        icon={Clock3}
+        action={
+          <Link to="?tab=tasks" className="text-sm font-semibold text-primary">
+            View all
+          </Link>
+        }
+        className="h-full"
+      >
+        {tasks.error && <Notice error={tasks.error} />}
+        {taskRows.length ? (
+          <div className="grid gap-2">
+            {taskRows.slice(0, 5).map((task) => (
+              <Link
+                key={task.id}
+                to={`/tasks?record=${task.id}`}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border p-2 text-sm no-underline hover:bg-primary-soft/40"
+              >
+                <span className="truncate font-medium">{task.name}</span>
+                <StatusPill status={task.status} />
+              </Link>
+            ))}
+          </div>
+        ) : (
+          !tasks.pending && <EmptyState>No project tasks yet.</EmptyState>
+        )}
+      </Card>
+      <Card
+        title={`Team members · ${teamRows.length}`}
+        icon={UsersRound}
+        action={
+          <Link to="?tab=team" className="text-sm font-semibold text-primary">
+            Manage
+          </Link>
+        }
+        className="h-full"
+      >
+        {team.error && <Notice error={team.error} />}
+        {teamRows.length ? (
+          <div className="flex flex-wrap items-center gap-3">
+            {teamRows.slice(0, 5).map((person) => (
+              <div key={person.id} className="grid justify-items-center gap-1">
+                <InitialsAvatar name={person.name} size="md" />
+                <span className="max-w-20 truncate text-xs">{person.name}</span>
+              </div>
+            ))}
+            {teamRows.length > 5 && (
+              <span className="grid size-10 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary">
+                +{teamRows.length - 5}
+              </span>
+            )}
+          </div>
+        ) : (
+          !team.pending && <EmptyState>No team members assigned.</EmptyState>
+        )}
+      </Card>
+      <Card title="Upcoming deadlines" icon={CalendarDays} className="h-full">
+        {deadlineRows.length ? (
+          <ul className="m-0 grid list-none gap-2 p-0">
+            {deadlineRows.map((item) => (
+              <li
+                key={item.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border p-2"
+              >
+                <div className="min-w-0">
+                  <p className="m-0 truncate text-sm font-medium">
+                    {item.name}
+                  </p>
+                  <p className="m-0 text-xs text-muted">
+                    {item.kind} · {showDate(item.dueAt)}
+                  </p>
+                </div>
+                <Badge tone={item.overdue ? 'danger' : 'neutral'}>
+                  {item.overdue
+                    ? 'Overdue'
+                    : `${Math.max(0, item.daysUntil ?? 0)} days`}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState>No upcoming deadlines.</EmptyState>
+        )}
+      </Card>
+      {can(user, 'risks', 'view') && (
+        <Card
+          title="Risks"
+          icon={AlertTriangle}
+          action={
+            <Link
+              to="?tab=risks"
+              className="text-sm font-semibold text-primary"
+            >
+              View all
+            </Link>
+          }
+          className="h-full"
+        >
+          {risks.error && <Notice error={risks.error} />}
+          {risks.data?.length ? (
+            <ul className="m-0 grid list-none gap-2 p-0">
+              {risks.data.slice(0, 3).map((risk) => (
+                <li
+                  key={risk.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border p-2"
+                >
+                  <span className="truncate text-sm font-medium">
+                    {risk.title}
+                  </span>
+                  <Badge
+                    tone={
+                      risk.severity === 'high'
+                        ? 'danger'
+                        : risk.severity === 'medium'
+                          ? 'warning'
+                          : 'info'
+                    }
+                  >
+                    {humanize(risk.severity)}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            !risks.pending && <EmptyState>No open project risks.</EmptyState>
+          )}
+        </Card>
+      )}
+      {can(user, 'files', 'view') && (
+        <Card title="Recent files" icon={FileText} className="h-full">
+          {files.error && <Notice error={files.error} />}
+          {recentFiles.length ? (
+            <ul className="m-0 grid list-none gap-2 p-0">
+              {recentFiles.map((file) => (
+                <li
+                  key={file.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2"
+                >
+                  <div className="min-w-0">
+                    <p className="m-0 truncate text-sm font-medium">
+                      {file.name}
+                    </p>
+                    <p className="m-0 text-xs text-muted">
+                      Version {file.lastVersion} · {showDate(file.updatedAt)}
+                    </p>
+                  </div>
+                  <VersionLinks module="files" fileId={file.id} compact />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            !files.pending && (
+              <EmptyState>No project files have been uploaded.</EmptyState>
+            )
+          )}
+        </Card>
+      )}
+      <Card
+        title="Recent activity"
+        icon={ActivityIcon}
+        action={
+          <Link
+            to="?tab=activity"
+            className="text-sm font-semibold text-primary"
+          >
+            View all
+          </Link>
+        }
+        className="h-full"
+      >
+        {activity.error && <Notice error={activity.error} />}
+        {recentActivity.length ? (
+          <ol className="m-0 grid list-none gap-3 border-l-2 border-primary/20 pl-4">
+            {recentActivity.slice(0, 5).map((entry) => (
+              <li key={entry.id}>
+                <p className="m-0 text-sm font-medium">
+                  {humanize(entry.action.replaceAll('_', ' '))}
+                  {entry.subject ? ` · ${entry.subject}` : ''}
+                </p>
+                <p className="m-0 text-xs text-muted">
+                  {entry.actor ? `${entry.actor} · ` : ''}
+                  {showDate(entry.createdAt)}
+                </p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          !activity.pending && (
+            <EmptyState>No activity recorded yet.</EmptyState>
+          )
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -591,6 +979,9 @@ export function ProjectProfile({ user }) {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const [revision, setRevision] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
   const filterArchived = params.get('archived') === 'true';
   const resource = useResource(
     '/projects/' +
@@ -606,14 +997,31 @@ export function ProjectProfile({ user }) {
       : null,
     revision,
   );
+  const requested = params.get('tab');
+  const extras = archived
+    ? []
+    : extraSections.filter((value) =>
+        value === 'reports'
+          ? can(user, 'reports', 'view')
+          : can(user, 'projects', 'snapshots.view'),
+      );
   const tabs = archived
     ? ['overview', 'activity']
     : sections.filter(
-        (value) =>
-          value !== 'snapshots' || can(user, 'projects', 'snapshots.view'),
+        (value) => value !== 'risks' || can(user, 'risks', 'view'),
       );
-  const requested = params.get('tab');
-  const tab = tabs.includes(requested) ? requested : 'overview';
+  const legacyFileTab = ['deliverables', 'documents'].includes(requested)
+    ? requested
+    : null;
+  const tab = tabs.includes(requested)
+    ? requested
+    : extras.includes(requested)
+      ? requested
+      : legacyFileTab
+        ? 'files'
+        : 'overview';
+  const fileTab = params.get('fileTab') ?? legacyFileTab ?? 'deliverables';
+  const newMilestone = params.get('new') === 'milestone';
   const refresh = () => setRevision((value) => value + 1);
 
   return (
@@ -628,64 +1036,156 @@ export function ProjectProfile({ user }) {
       {resource.pending && <Notice>Loading project…</Notice>}
       {project && (
         <>
-          <PageHeading title={project.name} />
-          <Card className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div>
-              <span className="text-xs text-muted">Client</span>
-              <p>{project.clientName || '—'}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              aria-label="Back to projects"
+              className="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-white text-primary no-underline shadow-sm hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary"
+              to={filterArchived ? '/projects?status=archived' : '/projects'}
+            >
+              <ArrowLeft size={18} />
+            </Link>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <FolderKanban className="text-primary" size={19} />
+                <h1 className="m-0 truncate font-display text-2xl font-semibold">
+                  {project.name}
+                </h1>
+                <StatusPill
+                  status={project.archivedAt ? 'archived' : project.status}
+                  tone={projectStatusTone(
+                    project.archivedAt ? 'archived' : project.status,
+                  )}
+                />
+              </div>
+              <p className="m-0 mt-1 truncate text-sm text-text-secondary">
+                {project.description || project.code || 'Project workspace'}
+              </p>
             </div>
-            <div>
-              <span className="text-xs text-muted">Health</span>
-              <p>
-                {health.data ? (
-                  <Badge
-                    tone={
-                      health.data.status === 'red'
-                        ? 'danger'
-                        : health.data.status === 'amber'
-                          ? 'warning'
-                          : 'success'
-                    }
+            <div className="flex flex-wrap items-center gap-2">
+              {!archived && can(user, 'projects', 'edit') && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  icon={Pencil}
+                  onClick={() => {
+                    setParams({ tab: 'overview' });
+                    setEditing(true);
+                  }}
+                >
+                  Edit project
+                </Button>
+              )}
+              {!archived && can(user, 'projects', 'edit') && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  icon={Plus}
+                  onClick={() =>
+                    setParams({ tab: 'milestones', new: 'milestone' })
+                  }
+                >
+                  Add milestone
+                </Button>
+              )}
+              {!archived && can(user, 'tasks', 'create') && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  icon={Plus}
+                  onClick={() => setCreatingTask(true)}
+                >
+                  Create task
+                </Button>
+              )}
+            </div>
+          </div>
+          <Card className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_1.4fr]">
+            <div className="min-w-0">
+              <span className="text-xs text-muted">Client</span>
+              <p className="m-0 mt-1 truncate font-medium">
+                {project.clientName && can(user, 'clients', 'view') ? (
+                  <Link
+                    to={'/clients/' + project.clientId}
+                    className="font-semibold text-primary"
                   >
-                    {humanize(health.data.status)} · {health.data.score}
-                  </Badge>
+                    {project.clientName}
+                  </Link>
                 ) : (
-                  '—'
+                  project.clientName || '—'
+                )}
+              </p>
+            </div>
+            <div className="min-w-0">
+              <span className="text-xs text-muted">Project manager</span>
+              <p className="m-0 mt-1 flex items-center gap-2 font-medium">
+                {project.managerName ? (
+                  <>
+                    <InitialsAvatar name={project.managerName} size="xs" />
+                    {project.managerName}
+                  </>
+                ) : (
+                  'Unassigned'
                 )}
               </p>
             </div>
             <div>
-              <span className="text-xs text-muted">Status</span>
-              <p>
-                <Badge
-                  tone={projectStatusTone(
-                    project.archivedAt ? 'archived' : project.status,
-                  )}
-                >
-                  {project.archivedAt ? 'Archived' : humanize(project.status)}
-                </Badge>
+              <span className="text-xs text-muted">Duration</span>
+              <p className="m-0 mt-1 font-medium">
+                {showDate(project.startsAt)} – {showDate(project.dueAt)}
               </p>
             </div>
             <div>
-              <span className="text-xs text-muted">Progress</span>
-              <p>{project.progress?.percent ?? 0}%</p>
-            </div>
-            <div>
-              <span className="text-xs text-muted">Due date</span>
-              <p>{showDate(project.dueAt)}</p>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs text-muted">Milestone progress</span>
+                <span className="text-sm font-semibold tabular-nums">
+                  {project.progress?.percent ?? 0}%
+                </span>
+              </div>
+              <ProgressBar
+                value={project.progress?.percent ?? 0}
+                label="Project milestone progress"
+              />
             </div>
           </Card>
           <Tabs
             label="Project profile sections"
-            tabs={tabs.map((value) => ({ value, label: humanize(value) }))}
-            value={tab}
-            onChange={(value) =>
+            tabs={[
+              ...tabs.map((value) => ({ value, label: humanize(value) })),
+              ...(extras.length ? [{ value: 'more', label: 'More' }] : []),
+            ]}
+            value={extras.includes(tab) ? 'more' : tab}
+            onChange={(value) => {
+              if (value === 'more') {
+                setMoreOpen((open) => !open);
+                return;
+              }
+              setMoreOpen(false);
               setParams({
                 ...(value !== 'overview' && { tab: value }),
                 ...(archived && { archived: 'true' }),
-              })
-            }
+              });
+            }}
           />
+          {extras.length > 0 && (moreOpen || extras.includes(tab)) && (
+            <div
+              className="flex flex-wrap gap-2 rounded-xl border border-border bg-white p-2"
+              aria-label="More project sections"
+            >
+              {extras.map((value) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant={tab === value ? 'primary' : 'ghost'}
+                  onClick={() => {
+                    setParams({ tab: value });
+                    setMoreOpen(false);
+                  }}
+                >
+                  {humanize(value)}
+                </Button>
+              ))}
+            </div>
+          )}
           {tab === 'overview' && (
             <Overview
               key={project.id}
@@ -694,18 +1194,21 @@ export function ProjectProfile({ user }) {
               archived={archived}
               refresh={refresh}
               health={health}
+              editing={editing}
+              setEditing={setEditing}
               afterArchive={() =>
                 setParams({ archived: 'true' }, { replace: true })
               }
             />
           )}
-          {['milestones', 'deliverables'].includes(tab) && (
+          {tab === 'milestones' && (
             <ProjectItems
-              key={tab}
-              tab={tab}
+              key="milestones"
+              tab="milestones"
               project={project}
               user={user}
               refreshProject={refresh}
+              initialCreate={newMilestone}
             />
           )}
           {tab === 'team' && (
@@ -717,21 +1220,61 @@ export function ProjectProfile({ user }) {
               availabilityMessage="No additional client-assigned staff are available."
             />
           )}
-          {tab === 'documents' &&
-            (can(user, 'documents', 'view') ? (
-              <FileWorkspace
-                key={project.id}
-                user={user}
-                module="documents"
-                fixedClientId={project.clientId}
-                fixedProjectId={project.id}
-                embedded
+          {tab === 'files' && (
+            <div className="grid gap-4">
+              <Tabs
+                label="Project files"
+                tabs={[
+                  { value: 'files', label: 'Files' },
+                  { value: 'deliverables', label: 'Deliverables' },
+                  { value: 'documents', label: 'Documents' },
+                ]}
+                value={fileTab}
+                onChange={(value) =>
+                  setParams({ tab: 'files', fileTab: value })
+                }
               />
-            ) : (
-              <EmptyState>
-                Your role does not have access to project documents.
-              </EmptyState>
-            ))}
+              {fileTab === 'deliverables' && (
+                <ProjectItems
+                  key="deliverables"
+                  tab="deliverables"
+                  project={project}
+                  user={user}
+                  refreshProject={refresh}
+                />
+              )}
+              {fileTab === 'files' &&
+                (can(user, 'files', 'view') ? (
+                  <FileWorkspace
+                    key="files"
+                    user={user}
+                    module="files"
+                    fixedClientId={project.clientId}
+                    fixedProjectId={project.id}
+                    embedded
+                  />
+                ) : (
+                  <EmptyState>
+                    Your role does not have access to project files.
+                  </EmptyState>
+                ))}
+              {fileTab === 'documents' &&
+                (can(user, 'documents', 'view') ? (
+                  <FileWorkspace
+                    key="documents"
+                    user={user}
+                    module="documents"
+                    fixedClientId={project.clientId}
+                    fixedProjectId={project.id}
+                    embedded
+                  />
+                ) : (
+                  <EmptyState>
+                    Your role does not have access to project documents.
+                  </EmptyState>
+                ))}
+            </div>
+          )}
           {tab === 'tasks' && (
             <Records
               collection="tasks"
@@ -755,8 +1298,28 @@ export function ProjectProfile({ user }) {
           {tab === 'snapshots' && can(user, 'projects', 'snapshots.view') && (
             <Snapshots key={project.id} project={project} user={user} />
           )}
+          {tab === 'risks' && can(user, 'risks', 'view') && (
+            <RiskList
+              key={project.id}
+              project={project}
+              user={user}
+              health={health.data}
+            />
+          )}
           {tab === 'activity' && (
             <Activity key={project.id} project={project} archived={archived} />
+          )}
+          {creatingTask && !archived && (
+            <TaskForm
+              project={project}
+              user={user}
+              onClose={() => setCreatingTask(false)}
+              onCreated={() => {
+                setCreatingTask(false);
+                refresh();
+                setParams({});
+              }}
+            />
           )}
         </>
       )}

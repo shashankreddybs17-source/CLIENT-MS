@@ -12,6 +12,7 @@ import {
   Select,
   Table,
   Textarea,
+  HealthRing,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -23,13 +24,63 @@ import {
   useAction,
 } from '../operations/shared.jsx';
 
-export function ClientHealthCard({ client, user }) {
+export function ClientHealthCard({ client, user, compact = false }) {
   const clientId = client.id;
   const allowed = can(user, 'clients', 'health.view');
   const resource = useResource(allowed ? `/clients/${clientId}/health` : null);
   if (!allowed) return null;
   const health = resource.data;
-  return (
+  return compact ? (
+    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-white/20 bg-white/10 p-3">
+      <HealthRing score={health?.score ?? 0} size={58} strokeWidth={5} />
+      {health && (
+        <span className="font-display text-xl font-semibold tabular-nums">
+          {health.score}
+        </span>
+      )}
+      <div className="min-w-0">
+        <p className="m-0 text-xs text-white/70">Client health</p>
+        {health ? (
+          <>
+            <Badge
+              tone={
+                health.status === 'green'
+                  ? 'success'
+                  : health.status === 'amber'
+                    ? 'warning'
+                    : 'danger'
+              }
+            >
+              {humanize(health.status)}
+            </Badge>
+            {health.reasons[0] && (
+              <span className="mt-1 block text-xs text-white/80">
+                {health.reasons[0].label}
+              </span>
+            )}
+            <details className="mt-1 text-xs text-white/85">
+              <summary className="cursor-pointer">Why this score</summary>
+              {health.reasons.length ? (
+                <ul className="mb-0 mt-1 grid gap-1 pl-4">
+                  {health.reasons.slice(1).map((reason) => (
+                    <li key={reason.key}>{reason.label}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mb-0 mt-1">
+                  No score reductions for current checks.
+                </p>
+              )}
+            </details>
+          </>
+        ) : resource.pending ? (
+          <span className="text-sm">Calculating…</span>
+        ) : (
+          <Notice error={resource.error} />
+        )}
+      </div>
+    </div>
+  ) : (
     <Card className="grid gap-3">
       <h2>Client health and key facts</h2>
       <Notice error={resource.error} />

@@ -131,6 +131,16 @@ const ServiceManagement = lazy(() =>
     default: module.ServiceManagement,
   })),
 );
+const TaskDirectory = lazy(() =>
+  import('../tasks/TaskDirectory.jsx').then((module) => ({
+    default: module.TaskDirectory,
+  })),
+);
+const WorkTracker = lazy(() =>
+  import('../work/WorkTracker.jsx').then((module) => ({
+    default: module.WorkTracker,
+  })),
+);
 
 const records = (key, extras) => ({
   key,
@@ -169,8 +179,22 @@ const pages = [
     icon: 'grid',
     View: ServiceManagement,
   },
-  records('tasks', TaskActions),
-  records('work', WorkActions),
+  {
+    key: 'tasks',
+    label: labels.tasks,
+    path: '/tasks',
+    icon: 'grid',
+    View: TaskDirectory,
+    extras: TaskActions,
+  },
+  {
+    key: 'work',
+    label: labels.work,
+    path: '/work',
+    icon: 'grid',
+    View: WorkTracker,
+    extras: WorkActions,
+  },
   {
     key: 'calendar',
     label: labels.calendar,

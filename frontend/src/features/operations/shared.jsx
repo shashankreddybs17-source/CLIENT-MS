@@ -101,6 +101,12 @@ function localDateTime(value) {
     .slice(0, 16);
 }
 
+function localDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export function formValues(form, fields) {
   const formData = new FormData(form);
   return Object.fromEntries(
@@ -137,6 +143,11 @@ export function formValues(form, fields) {
       }
       if (type === 'datetime-local')
         return [name, value ? new Date(value).toISOString() : null];
+      if (type === 'date')
+        return [
+          name,
+          value ? new Date(value + 'T12:00:00').toISOString() : null,
+        ];
       if (type === 'number')
         return [name, value === '' && !required ? null : Number(value)];
       if (type === 'date' || (source && !required))
@@ -151,9 +162,12 @@ export function FormFields({
   record = {},
   lookups = {},
   onFieldChange,
+  className = '',
 }) {
   return (
-    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+    <div
+      className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] ${className}`}
+    >
       {fields.map((descriptor) => {
         const {
           name,
@@ -164,6 +178,8 @@ export function FormFields({
           required,
           initial,
           min,
+          max,
+          step,
           maxLength,
         } = descriptor;
         const rawValue = record[name] ?? initial ?? '';
@@ -298,13 +314,18 @@ export function FormFields({
             ) : (
               <Input
                 name={name}
-                type={type}
+                type={type === 'tags' ? 'text' : type}
                 required={required}
                 defaultValue={
-                  type === 'datetime-local' ? localDateTime(value) : value
+                  type === 'datetime-local'
+                    ? localDateTime(value)
+                    : type === 'date'
+                      ? localDate(value)
+                      : value
                 }
                 min={min}
-                max={type === 'number' ? 100000 : undefined}
+                max={max ?? (type === 'number' ? 100000 : undefined)}
+                step={step}
                 maxLength={type === 'text' && name === 'name' ? 120 : undefined}
               />
             )}

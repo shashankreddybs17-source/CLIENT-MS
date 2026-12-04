@@ -29,6 +29,9 @@ import {
   RefreshCw,
   Search,
   X,
+  ArrowUpRight,
+  ArrowDownRight,
+  Minus,
 } from 'lucide-react';
 
 export function Brand({ dark = false }) {
@@ -636,6 +639,7 @@ export function Textarea({ className = '', ...props }) {
 
 export function Modal({
   title,
+  subtitle,
   open,
   onClose,
   children,
@@ -665,7 +669,12 @@ export function Modal({
         role="dialog"
       >
         <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border bg-white px-5 py-4 sm:px-6">
-          <h2 className="m-0 text-lg font-semibold sm:text-xl">{title}</h2>
+          <div className="min-w-0">
+            <h2 className="m-0 text-lg font-semibold sm:text-xl">{title}</h2>
+            {subtitle && (
+              <p className="m-0 mt-1 text-sm text-text-secondary">{subtitle}</p>
+            )}
+          </div>
           <Button
             aria-label="Close"
             icon={X}
@@ -695,15 +704,49 @@ export function SideDrawer({
   children,
   footer,
   width = 'max-w-2xl',
+  trapFocus = false,
 }) {
+  const drawerRef = useRef(null);
+  const restoreFocusRef = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') onClose?.();
+    restoreFocusRef.current = document.activeElement;
+    if (trapFocus) {
+      drawerRef.current
+        ?.querySelector(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        )
+        ?.focus();
+    }
+    const handleKeys = (event) => {
+      if (event.key === 'Escape') {
+        const activeDialog = event.target.closest?.('[role="dialog"]');
+        if (activeDialog && activeDialog !== drawerRef.current) return;
+        onClose?.();
+        return;
+      }
+      if (event.key !== 'Tab' || !trapFocus || !drawerRef.current) return;
+      const focusable = drawerRef.current.querySelectorAll(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [open, onClose]);
+    window.addEventListener('keydown', handleKeys);
+    return () => {
+      window.removeEventListener('keydown', handleKeys);
+      if (trapFocus && restoreFocusRef.current?.isConnected)
+        restoreFocusRef.current.focus();
+    };
+  }, [open, onClose, trapFocus]);
   if (!open) return null;
   return (
     <div
@@ -713,6 +756,7 @@ export function SideDrawer({
       }}
     >
       <section
+        ref={drawerRef}
         aria-label={title}
         aria-modal="true"
         className={`flex h-full w-full ${width} flex-col border-l border-border bg-card shadow-2xl`}
@@ -816,6 +860,244 @@ export function Badge({ children, tone = 'neutral' }) {
     >
       {children}
     </span>
+  );
+}
+
+const statusTones = {
+  active: 'success',
+  complete: 'success',
+  completed: 'success',
+  healthy: 'success',
+  onboarding: 'info',
+  in_progress: 'info',
+  paused: 'warning',
+  needs_attention: 'warning',
+  at_risk: 'danger',
+  ended: 'neutral',
+  archived: 'neutral',
+};
+
+export function StatusPill({ status, children, tone }) {
+  const value = status ?? children ?? 'Unknown';
+  const key = String(status ?? value)
+    .toLowerCase()
+    .replaceAll(' ', '_');
+  return (
+    <Badge tone={tone ?? statusTones[key] ?? 'neutral'}>
+      {children ?? String(value).replaceAll('_', ' ')}
+    </Badge>
+  );
+}
+
+export function HealthRing({
+  score,
+  status,
+  size = 38,
+  label = 'Client health',
+}) {
+  if (score === null || score === undefined || !Number.isFinite(Number(score)))
+    return (
+      <span className="text-sm text-muted" aria-label={`${label}: not rated`}>
+        —
+      </span>
+    );
+  const numericScore = Math.max(0, Math.min(100, Number(score)));
+  const color =
+    status === 'red' || numericScore < 50
+      ? 'text-health-bad'
+      : status === 'amber' || numericScore < 80
+        ? 'text-health-warn'
+        : 'text-health-good';
+  const radius = 15;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <span
+      className={`inline-grid shrink-0 place-items-center ${color}`}
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label={`${label}: ${numericScore}%`}
+    >
+      <svg
+        viewBox="0 0 36 36"
+        className="size-full -rotate-90"
+        aria-hidden="true"
+      >
+        <circle
+          cx="18"
+          cy="18"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity=".18"
+          strokeWidth="3"
+        />
+        <circle
+          cx="18"
+          cy="18"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - numericScore / 100)}
+        />
+      </svg>
+      <span className="sr-only">{numericScore}%</span>
+    </span>
+  );
+}
+
+export function InitialsAvatar({ name = '', size = 'sm', tone = 'plum' }) {
+  const initials =
+    String(name)
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0])
+      .join('')
+      .toUpperCase() || '?';
+  const sizes = {
+    xs: 'size-7 text-[10px]',
+    sm: 'size-8 text-xs',
+    md: 'size-10 text-sm',
+  };
+  const tones = {
+    plum: 'bg-primary-soft text-primary',
+    gold: 'bg-accent-soft text-sidebar-active-text',
+    green: 'bg-success-soft text-success-ink',
+    blue: 'bg-info-soft text-info-ink',
+  };
+  return (
+    <span
+      className={`inline-grid shrink-0 place-items-center rounded-full font-semibold ${sizes[size] ?? sizes.sm} ${tones[tone] ?? tones.plum}`}
+      aria-label={name || 'Unknown'}
+      title={name || 'Unknown'}
+    >
+      {initials}
+    </span>
+  );
+}
+
+export function ProgressBar({ value = 0, label, tone = 'primary' }) {
+  const numericValue = Math.max(0, Math.min(100, Number(value) || 0));
+  const colors = {
+    primary: 'bg-primary',
+    success: 'bg-success',
+    warning: 'bg-warning',
+    danger: 'bg-danger',
+  };
+  return (
+    <div
+      className="h-2 overflow-hidden rounded-full bg-border/70"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={numericValue}
+    >
+      <span
+        className={`block h-full rounded-full transition-[width] ${colors[tone] ?? colors.primary}`}
+        style={{ width: `${numericValue}%` }}
+      />
+    </div>
+  );
+}
+
+export function KpiCard({
+  label,
+  value,
+  icon: Icon = Info,
+  delta,
+  showDelta = true,
+  tone = 'primary',
+  onClick,
+}) {
+  const tones = {
+    primary: 'bg-primary-soft text-primary',
+    success: 'bg-success-soft text-success-ink',
+    warning: 'bg-warning-soft text-warning-ink',
+    danger: 'bg-danger-soft text-danger-ink',
+    info: 'bg-info-soft text-info-ink',
+    gold: 'bg-accent-soft text-sidebar-active-text',
+  };
+  const DeltaIcon =
+    delta?.direction === 'up'
+      ? ArrowUpRight
+      : delta?.direction === 'down'
+        ? ArrowDownRight
+        : Minus;
+  const content = (
+    <>
+      <span
+        className={`grid size-9 shrink-0 place-items-center rounded-xl ${tones[tone] ?? tones.primary}`}
+        aria-hidden="true"
+      >
+        <Icon size={17} />
+      </span>
+      <span className="grid min-w-0 flex-1 content-center gap-1">
+        <span className="text-xs font-medium leading-4 text-text-secondary">
+          {label}
+        </span>
+        <span className="flex items-center justify-between gap-2">
+          <span className="font-display text-2xl font-semibold tabular-nums leading-7 text-text-primary">
+            {value ?? '—'}
+          </span>
+          {showDelta && (
+            <span
+              className={`inline-flex items-center gap-0.5 text-xs font-semibold tabular-nums ${delta?.direction === 'up' ? 'text-success' : delta?.direction === 'down' ? 'text-danger' : 'text-muted'}`}
+              aria-label={delta?.label ?? 'No prior-period comparison'}
+              title={delta?.label ?? 'No prior-period comparison'}
+            >
+              <DeltaIcon size={14} aria-hidden="true" />
+              {delta?.label ?? '—'}
+            </span>
+          )}
+        </span>
+      </span>
+    </>
+  );
+  const className =
+    'flex min-h-[96px] h-full w-full items-center gap-3 rounded-2xl border border-border bg-white p-3 text-left shadow-[0_1px_3px_rgba(58,23,55,0.04)]';
+  return onClick ? (
+    <button
+      type="button"
+      className={`${className} transition hover:border-primary/30 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`}
+      onClick={onClick}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+}
+
+export function CountTabs({ tabs, value, onChange, label = 'Views' }) {
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className="flex flex-wrap items-center gap-1.5 border-b border-border"
+    >
+      {tabs.map((tab) => (
+        <button
+          key={tab.value}
+          type="button"
+          role="tab"
+          aria-selected={value === tab.value}
+          className={`inline-flex min-h-9 items-center gap-2 rounded-t-lg border-b-2 px-3 py-1.5 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${value === tab.value ? 'border-primary bg-primary-soft/60 text-primary' : 'border-transparent text-text-secondary hover:bg-primary-soft/40 hover:text-primary'}`}
+          onClick={() => onChange(tab.value)}
+        >
+          {tab.label}
+          <span
+            className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${value === tab.value ? 'bg-primary text-white' : 'bg-page text-muted'}`}
+          >
+            {tab.count ?? '—'}
+          </span>
+        </button>
+      ))}
+    </div>
   );
 }
 

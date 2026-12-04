@@ -1,5 +1,5 @@
 import api from '../../api/client.js';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useState, useRef } from 'react';
 import {
   Field,
@@ -7,6 +7,7 @@ import {
   PageHeading,
   Button,
   Select,
+  Textarea,
   Table,
   Tabs,
   Card,
@@ -22,10 +23,25 @@ import {
   TableDensityToggle,
   StatCard,
 } from '../../components/ui.jsx';
-import { Activity, CirclePause, Layers3, RotateCcw } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  Archive,
+  CalendarDays,
+  CirclePause,
+  ClipboardCheck,
+  Layers3,
+  MoreHorizontal,
+  Plus,
+  ExternalLink,
+  RotateCcw,
+  Users,
+} from 'lucide-react';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
 import { field, frequencies, humanize } from '../operations/definitions.js';
+import { RiskList } from '../risks/RiskWorkspace.jsx';
 import {
   ActionNotice,
   archiveRecord,
@@ -89,6 +105,12 @@ const blank = {
   approval: 'none',
   rollover: 'lapse',
 };
+const renewalFields = [
+  field('renewalAt', 'Renewal date', 'date'),
+  field('renewalType', 'Renewal type'),
+  field('noticePeriodDays', 'Notice period (days)', 'number', { min: 0 }),
+  field('autoRenewal', 'Automatic renewal', 'checkbox'),
+];
 const approvalLabel = {
   none: 'None',
   internal: 'Internal review',
@@ -173,8 +195,10 @@ function PlanEditor({
           }),
         ])
       : {};
+    const renewalValues = versioned ? formValues(form, renewalFields) : {};
     save({
       ...details,
+      ...renewalValues,
       milestones: milestoneNames
         .split('\n')
         .map((item) => item.trim())
@@ -268,6 +292,12 @@ function PlanEditor({
         </fieldset>
         {versioned && (
           <fieldset className="grid gap-4 rounded-xl border border-border p-4">
+            <legend>Renewal information</legend>
+            <FormFields fields={renewalFields} record={initial} />
+          </fieldset>
+        )}
+        {versioned && (
+          <fieldset className="grid gap-4 rounded-xl border border-border p-4">
             <legend>Change history</legend>
             <FormFields
               fields={[
@@ -315,11 +345,39 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
   const [planId, setPlanId] = useState('');
   const scope = scopes.find((item) => scopeKey(item) === scopeId);
   const plan = templates.find(({ id }) => id === planId);
+  const custom = planId === 'custom';
+  const people = useResource(
+    scope
+      ? '/scope-options?module=services&' +
+          new URLSearchParams({
+            clientId: String(scope.clientId),
+            ...(scope.projectId && { projectId: String(scope.projectId) }),
+          })
+      : null,
+  );
   const action = useAction(refresh);
 
   function assign(fields) {
+    const form = document.getElementById('service-assignment-form');
+    const values = new FormData(form);
     void action.run(
-      () => api.post('/services', { ...scopeOf(scope), ...fields }),
+      () =>
+        api.post('/services', {
+          ...scopeOf(scope),
+          ...fields,
+          ownerId: values.get('ownerId') || null,
+          deliveryTeamIds: values.getAll('deliveryTeamIds'),
+          priority: values.get('priority'),
+          startsOn: fields.startsOn ?? values.get('startsOn') ?? null,
+          scope: fields.scope ?? values.get('scope'),
+          renewalAt: values.get('renewalAt') || null,
+          renewalType: values.get('renewalType') || null,
+          noticePeriodDays: values.get('noticePeriodDays')
+            ? Number(values.get('noticePeriodDays'))
+            : null,
+          autoRenewal: values.get('autoRenewal') === 'on',
+          notes: values.get('assignmentNotes'),
+        }),
       'Service assigned.',
       ({ data }) => {
         select(data.id);
@@ -329,66 +387,198 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
   }
 
   return (
-    <div className="grid gap-4">
-      <Card
-        className="flex flex-wrap items-end gap-3"
-        title="Filter service plans"
+    <SideDrawer
+      title="Assign service"
+      open
+      onClose={cancel}
+      width="max-w-2xl"
+      footer={
+        <div className="flex w-full justify-end gap-2">
+          <Button variant="ghost" type="button" onClick={cancel}>
+            Cancel
+          </Button>
+          {planId !== 'custom' && (
+            <Button
+              variant="primary"
+              type="submit"
+              form="service-assignment-form"
+              disabled={action.busy || !scope || !plan}
+            >
+              {action.busy ? 'Assigning…' : 'Assign service'}
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <form
+        id="service-assignment-form"
+        className="grid gap-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!plan) return;
+          assign({ templateId: plan.id });
+        }}
       >
-        <ScopeSelect
-          scopes={scopes}
-          value={scopeId}
-          onChange={setScopeId}
-          label="Assign to client or project"
-        />
-        <Field label="Plan source">
-          <Select
-            value={planId}
-            onChange={(event) => setPlanId(event.target.value)}
-          >
-            <option value="">Custom plan</option>
-            {templates.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </Card>
-      {scope &&
-        (plan ? (
-          <Card className="grid gap-4">
-            <h2>{plan.name}</h2>
-            <ScheduleTable deliverables={plan.deliverables} />
-            <ActionNotice action={action} />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="primary"
-                type="button"
-                disabled={action.busy}
-                onClick={() => assign({ templateId: plan.id })}
+        <Card className="grid gap-4" title="Assignment details">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <ScopeSelect
+              scopes={scopes}
+              value={scopeId}
+              onChange={setScopeId}
+              label="Client or project"
+            />
+            <Field label="Service plan">
+              <Select
+                required
+                value={planId}
+                onChange={(event) => setPlanId(event.target.value)}
               >
-                Assign plan
-              </Button>
-              <Button variant="quiet" type="button" onClick={cancel}>
-                Cancel
-              </Button>
+                <option value="">Choose a plan</option>
+                <option value="custom">Create a custom service</option>
+                {templates.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Account owner">
+              <Select name="ownerId" defaultValue="">
+                <option value="">Unassigned</option>
+                {(people.data?.people ?? []).map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Delivery team">
+              <Select
+                name="deliveryTeamIds"
+                multiple
+                aria-label="Delivery team"
+                className="min-h-24"
+              >
+                {(people.data?.people ?? []).map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Start date">
+              <Input
+                name="startsOn"
+                type="date"
+                required
+                defaultValue={new Date().toISOString().slice(0, 10)}
+              />
+            </Field>
+            <Field label="Renewal date">
+              <Input name="renewalAt" type="date" />
+            </Field>
+            <Field label="Renewal type">
+              <Input name="renewalType" maxLength={80} />
+            </Field>
+            <Field label="Notice period (days)">
+              <Input name="noticePeriodDays" type="number" min="0" max="3650" />
+            </Field>
+            <Field label="Automatic renewal">
+              <Input name="autoRenewal" type="checkbox" />
+            </Field>
+            <Field label="Priority">
+              <Select name="priority" defaultValue="normal">
+                {['low', 'normal', 'high', 'urgent'].map((value) => (
+                  <option key={value} value={value}>
+                    {humanize(value)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Scope">
+              <Textarea
+                name="scope"
+                rows={3}
+                maxLength={4000}
+                defaultValue={plan?.scope ?? ''}
+                onChange={(event) => {
+                  const counter = document.getElementById(
+                    'service-scope-count',
+                  );
+                  if (counter)
+                    counter.textContent = `${event.target.value.length}/4000`;
+                }}
+              />
+              <small id="service-scope-count">
+                {(plan?.scope ?? '').length}/4000
+              </small>
+            </Field>
+            <Field label="Notes">
+              <Textarea name="assignmentNotes" rows={3} maxLength={4000} />
+              <small>Internal notes · 0/4000</small>
+            </Field>
+          </div>
+          <Notice error={people.error || action.error} />
+        </Card>
+      </form>
+      {plan ? (
+        <Card title="Selected service details" className="grid gap-3">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary-soft text-primary">
+              <Layers3 size={20} />
+            </span>
+            <div>
+              <h3 className="m-0">{plan.name}</h3>
+              <p className="mb-0 mt-1 text-sm text-text-secondary">
+                {plan.description || 'No description provided.'}
+              </p>
+              <div className="mt-2 flex gap-2">
+                <Badge tone="info">
+                  Delivery ·{' '}
+                  {[
+                    ...new Set(
+                      plan.deliverables.map((item) => humanize(item.frequency)),
+                    ),
+                  ].join(', ')}
+                </Badge>
+                <Badge tone="primary">
+                  Type · {plan.category || 'General'}
+                </Badge>
+              </div>
             </div>
-          </Card>
-        ) : (
-          <PlanEditor
-            heading="New custom service"
-            action={action}
-            save={assign}
-            cancel={cancel}
-          />
-        ))}
-    </div>
+          </div>
+          <ScheduleTable deliverables={plan.deliverables} />
+        </Card>
+      ) : custom ? (
+        <PlanEditor
+          heading="Custom service plan"
+          action={action}
+          save={(fields) => assign(fields)}
+          cancel={cancel}
+        />
+      ) : (
+        <EmptyState>
+          Select a service plan to review its deliverables before assigning it.
+        </EmptyState>
+      )}
+      <p className="text-xs text-text-muted">
+        Choose delivery team members from the selected client or project's
+        authorized staff. Access check is not available in this module.
+      </p>
+    </SideDrawer>
   );
 }
 
 function PlanDetails({ record, template, user, refresh, close }) {
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState('deliverables');
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('section') || (template ? 'deliverables' : 'overview');
+  const setTab = (value) =>
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set('section', value);
+      return next;
+    });
   const [serviceAction, setServiceAction] = useState('');
   const [reason, setReason] = useState('');
   const [pauseFrom, setPauseFrom] = useState(
@@ -402,24 +592,116 @@ function PlanDetails({ record, template, user, refresh, close }) {
   const action = useAction(refresh);
   const endpoint =
     (template ? '/service-templates/' : '/services/') + record.id;
-  const editable = can(user, 'services', template ? 'edit_template' : 'edit');
-  const archivable = can(
-    user,
-    'services',
-    template ? 'archive_template' : 'delete',
-  );
+  const editable =
+    !record.archivedAt &&
+    can(user, 'services', template ? 'edit_template' : 'edit');
+  const archivable =
+    !record.archivedAt &&
+    can(user, 'services', template ? 'archive_template' : 'delete');
   const schedule = useResource(
-    !template && tab === 'schedule' && can(user, 'services', 'schedule.view')
+    !template &&
+      ['timeline', 'overview'].includes(tab) &&
+      can(user, 'services', 'schedule.view')
       ? endpoint + '/schedule'
       : null,
   );
   const history = useResource(
-    !template && tab === 'history' && can(user, 'services', 'history.view')
+    !template && tab === 'more-history' && can(user, 'services', 'history.view')
       ? endpoint + '/history'
       : null,
   );
+  const activity = useResource(
+    !template && tab === 'activity' ? endpoint + '/activity' : null,
+  );
+  const scopeParams = new URLSearchParams({
+    clientId: String(record.clientId),
+    ...(record.projectId && { projectId: String(record.projectId) }),
+  });
+  const teamOptions = useResource(
+    !template ? '/scope-options?module=services&' + scopeParams : null,
+  );
+  const projects = useResource(
+    !template &&
+      ['overview', 'projects'].includes(tab) &&
+      can(user, 'projects', 'view')
+      ? '/projects/directory?' +
+          new URLSearchParams({
+            serviceId: record.id,
+            page: '1',
+            pageSize: '50',
+          })
+      : null,
+  );
+  const tasks = useResource(
+    !template &&
+      ['overview', 'tasks'].includes(tab) &&
+      can(user, 'tasks', 'view')
+      ? '/tasks?' +
+          new URLSearchParams({
+            serviceId: record.id,
+            page: '1',
+            pageSize: '100',
+          })
+      : null,
+  );
+  const linkedWork = useResource(
+    !template &&
+      can(user, 'work', 'view') &&
+      ['overview', 'approvals'].includes(tab)
+      ? '/work?' +
+          new URLSearchParams({
+            serviceId: record.id,
+            page: '1',
+            pageSize: '100',
+          })
+      : null,
+  );
+  const approvals = useResource(
+    !template &&
+      can(user, 'approvals', 'view') &&
+      ['overview', 'approvals'].includes(tab)
+      ? '/approvals?' + scopeParams
+      : null,
+  );
+  const serviceRisks = useResource(
+    !template && tab === 'overview' && can(user, 'risks', 'view')
+      ? '/risks?' +
+          new URLSearchParams({ scopeType: 'service', scopeId: record.id })
+      : null,
+  );
+  const riskStaff = teamOptions.data?.people ?? [];
   const assignmentPreview = useResource(
     template && propagate ? endpoint + '/assignment-preview' : null,
+  );
+  const workIds = new Set(
+    (linkedWork.data?.items ?? []).map((item) => String(item.id)),
+  );
+  const linkedApprovals = (approvals.data ?? []).filter((item) =>
+    workIds.has(String(item.workId)),
+  );
+  const currentPeriodRows = (schedule.data?.periods ?? []).filter(
+    (period) =>
+      period.periodStart <= new Date().toISOString().slice(0, 10) &&
+      period.periodEnd >= new Date().toISOString().slice(0, 10),
+  );
+  const currentTarget = currentPeriodRows.reduce(
+    (sum, period) => sum + (period.target ?? 0),
+    0,
+  );
+  const currentDelivered = currentPeriodRows.reduce(
+    (sum, period) => sum + (period.delivered ?? 0),
+    0,
+  );
+  const deliveryProgress = currentTarget
+    ? Math.min(100, Math.round((currentDelivered / currentTarget) * 100))
+    : 0;
+  const owner = riskStaff.find(
+    (person) => String(person.id) === String(record.ownerId),
+  );
+  const deliveryTeam = riskStaff.filter((person) =>
+    (record.deliveryTeamIds ?? []).some(
+      (id) => String(id) === String(person.id),
+    ),
   );
 
   function save(fields) {
@@ -433,99 +715,263 @@ function PlanDetails({ record, template, user, refresh, close }) {
   return (
     <div className="grid gap-4">
       <Card className="grid gap-4">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2>{record.name}</h2>
-            {record.description && (
-              <p className="whitespace-pre-wrap break-words">
-                {record.description}
-              </p>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {editable && (
-              <Button
-                variant="secondary"
-                type="button"
-                onClick={() => setEditing(!editing)}
-              >
-                {editing ? 'Close editor' : 'Edit plan'}
-              </Button>
-            )}
-            {template && editable && can(user, 'services', 'edit') && (
-              <Button
-                variant="secondary"
-                type="button"
-                onClick={() => setPropagate(true)}
-              >
-                Update existing assignments…
-              </Button>
-            )}
-            {!template && can(user, 'services', 'share') && (
-              <Button
-                variant="secondary"
-                type="button"
-                disabled={action.busy}
-                onClick={() =>
-                  action.run(
-                    () =>
-                      api.post(endpoint + '/sharing', {
-                        shared: !record.shared,
-                      }),
-                    'Service visibility updated.',
-                  )
-                }
-              >
-                {record.shared ? 'Make internal' : 'Mark as shared'}
-              </Button>
-            )}
-            {archivable && (
-              <Button
-                variant="danger"
-                disabled={action.busy}
-                type="button"
-                onClick={() => archiveRecord(endpoint, action, close)}
-              >
-                Archive
-              </Button>
-            )}
-          </div>
-        </header>
-        <dl className="m-0 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
-          <div>
-            <dt>Starts on</dt>
-            <dd>{record.startsOn ?? '—'}</dd>
-          </div>
-          <div>
-            <dt>Ends on</dt>
-            <dd>{record.endsOn ?? '—'}</dd>
-          </div>
-          <div>
-            <dt>Service code</dt>
-            <dd>{record.code || '—'}</dd>
-          </div>
-          <div>
-            <dt>Category</dt>
-            <dd>{record.category || 'General'}</dd>
-          </div>
-          <div>
-            <dt>Default duration</dt>
-            <dd>
-              {record.defaultDurationDays
-                ? record.defaultDurationDays + ' days'
-                : '—'}
-            </dd>
-          </div>
-          {!template && (
-            <div>
-              <dt>Visibility</dt>
-              <dd>
-                {record.shared ? 'Marked for client sharing' : 'Internal only'}
-              </dd>
+        {!template ? (
+          <div className="grid gap-4">
+            <header className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <Button
+                  variant="ghost"
+                  icon={ArrowLeft}
+                  aria-label="Back to service assignments"
+                  type="button"
+                  onClick={close}
+                />
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-primary-soft text-primary">
+                  <Layers3 size={22} />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="m-0">{record.name}</h2>
+                    <Badge
+                      tone={
+                        record.status === 'active'
+                          ? 'success'
+                          : record.status === 'paused'
+                            ? 'warning'
+                            : 'neutral'
+                      }
+                    >
+                      {humanize(record.status)}
+                    </Badge>
+                  </div>
+                  <p className="mb-0 mt-1 text-sm text-text-secondary">
+                    {record.code || `SVC-${record.id.slice(-6).toUpperCase()}`}{' '}
+                    ·{' '}
+                    {teamOptions.data?.scopes
+                      ?.find(
+                        (item) =>
+                          String(item.clientId) === String(record.clientId) &&
+                          String(item.projectId ?? '') ===
+                            String(record.projectId ?? ''),
+                      )
+                      ?.label?.replace(/^Client · /, '')
+                      .replace(/^Project · /, '') ?? 'Assigned client'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {editable && (
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() => setEditing(true)}
+                  >
+                    Edit service
+                  </Button>
+                )}
+                {editable && (
+                  <Button
+                    variant="secondary"
+                    icon={Plus}
+                    type="button"
+                    onClick={() => setEditing(true)}
+                  >
+                    Add deliverable
+                  </Button>
+                )}
+                {can(user, 'services', 'pause') &&
+                  record.status !== 'ended' && (
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      onClick={() =>
+                        record.status === 'paused'
+                          ? setServiceAction(
+                              'resume:' +
+                                String(
+                                  (record.pauses ?? []).find(
+                                    (pause) => !pause.through,
+                                  )?.id ?? '',
+                                ),
+                            )
+                          : setServiceAction('pause')
+                      }
+                    >
+                      {record.status === 'paused'
+                        ? 'Resume service'
+                        : 'Pause service'}
+                    </Button>
+                  )}
+                {editable && (
+                  <details className="relative">
+                    <summary className="flex min-h-10 cursor-pointer list-none items-center rounded-xl border border-border px-3 text-sm font-medium">
+                      More
+                    </summary>
+                    <div className="absolute right-0 z-10 mt-2 grid min-w-40 gap-1 rounded-xl border border-border bg-white p-2 shadow-lg">
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        onClick={() => setServiceAction('end')}
+                      >
+                        End service
+                      </Button>
+                      {archivable && (
+                        <Button
+                          variant="ghost"
+                          type="button"
+                          onClick={() => archiveRecord(endpoint, action, close)}
+                        >
+                          Archive service
+                        </Button>
+                      )}
+                    </div>
+                  </details>
+                )}
+              </div>
+            </header>
+            <div className="grid gap-3 rounded-xl border border-border bg-page/60 p-3 sm:grid-cols-2 xl:grid-cols-6">
+              <div>
+                <small className="text-text-muted">Client</small>
+                <p className="m-0 font-medium">
+                  {teamOptions.data?.scopes
+                    ?.find(
+                      (item) =>
+                        String(item.clientId) === String(record.clientId),
+                    )
+                    ?.label?.replace(/^Client · /, '')
+                    .replace(/^Project · /, '') ?? 'Assigned client'}
+                </p>
+              </div>
+              <div>
+                <small className="text-text-muted">Owner</small>
+                <p className="m-0 font-medium">{owner?.name ?? 'Unassigned'}</p>
+              </div>
+              <div>
+                <small className="text-text-muted">Delivery team</small>
+                <p className="m-0 font-medium">
+                  {deliveryTeam.length
+                    ? `${deliveryTeam.length} member${deliveryTeam.length === 1 ? '' : 's'}`
+                    : 'Not assigned'}
+                </p>
+              </div>
+              <div>
+                <small className="text-text-muted">Delivery progress</small>
+                <p className="m-0 font-medium tabular-nums">
+                  {currentTarget ? `${deliveryProgress}%` : 'No target yet'}
+                </p>
+              </div>
+              <div>
+                <small className="text-text-muted">Start date</small>
+                <p className="m-0 font-medium">{record.startsOn ?? '—'}</p>
+              </div>
+              <div>
+                <small className="text-text-muted">Renewal</small>
+                <p className="m-0 font-medium">
+                  {record.renewalAt ?? 'Not scheduled'}
+                </p>
+              </div>
             </div>
-          )}
-        </dl>
-        {!editing && <ActionNotice action={action} />}
+            {!editing && <ActionNotice action={action} />}
+          </div>
+        ) : (
+          <>
+            <header className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2>{record.name}</h2>
+                {record.description && (
+                  <p className="whitespace-pre-wrap break-words">
+                    {record.description}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {editable && (
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() => setEditing(!editing)}
+                  >
+                    {editing ? 'Close editor' : 'Edit plan'}
+                  </Button>
+                )}
+                {template && editable && can(user, 'services', 'edit') && (
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() => setPropagate(true)}
+                  >
+                    Update existing assignments…
+                  </Button>
+                )}
+                {!template && can(user, 'services', 'share') && (
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    disabled={action.busy}
+                    onClick={() =>
+                      action.run(
+                        () =>
+                          api.post(endpoint + '/sharing', {
+                            shared: !record.shared,
+                          }),
+                        'Service visibility updated.',
+                      )
+                    }
+                  >
+                    {record.shared ? 'Make internal' : 'Mark as shared'}
+                  </Button>
+                )}
+                {archivable && (
+                  <Button
+                    variant="danger"
+                    disabled={action.busy}
+                    type="button"
+                    onClick={() => archiveRecord(endpoint, action, close)}
+                  >
+                    Archive
+                  </Button>
+                )}
+              </div>
+            </header>
+            <dl className="m-0 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+              <div>
+                <dt>Starts on</dt>
+                <dd>{record.startsOn ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Ends on</dt>
+                <dd>{record.endsOn ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Service code</dt>
+                <dd>{record.code || '—'}</dd>
+              </div>
+              <div>
+                <dt>Category</dt>
+                <dd>{record.category || 'General'}</dd>
+              </div>
+              <div>
+                <dt>Default duration</dt>
+                <dd>
+                  {record.defaultDurationDays
+                    ? record.defaultDurationDays + ' days'
+                    : '—'}
+                </dd>
+              </div>
+              {!template && (
+                <div>
+                  <dt>Visibility</dt>
+                  <dd>
+                    {record.shared
+                      ? 'Marked for client sharing'
+                      : 'Internal only'}
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {!editing && <ActionNotice action={action} />}
+          </>
+        )}
       </Card>
       {!template && (
         <Tabs
@@ -533,17 +979,301 @@ function PlanDetails({ record, template, user, refresh, close }) {
           value={tab}
           onChange={setTab}
           tabs={[
+            { value: 'overview', label: 'Overview' },
             { value: 'deliverables', label: 'Deliverables' },
+            ...(can(user, 'projects', 'view')
+              ? [{ value: 'projects', label: 'Projects' }]
+              : []),
+            ...(can(user, 'tasks', 'view')
+              ? [{ value: 'tasks', label: 'Tasks' }]
+              : []),
+            ...(can(user, 'approvals', 'view')
+              ? [{ value: 'approvals', label: 'Approvals' }]
+              : []),
             ...(can(user, 'services', 'schedule.view')
-              ? [{ value: 'schedule', label: 'Schedule' }]
+              ? [{ value: 'timeline', label: 'Timeline' }]
               : []),
-            { value: 'playbook', label: 'Playbook' },
-            ...(can(user, 'services', 'history.view')
-              ? [{ value: 'history', label: 'History' }]
+            { value: 'renewal', label: 'Renewal' },
+            ...(can(user, 'risks', 'view')
+              ? [{ value: 'risks', label: 'Risks' }]
               : []),
-            { value: 'assignments', label: 'Assignments' },
+            { value: 'activity', label: 'Activity' },
           ]}
         />
+      )}
+      {!template && (
+        <div className="flex justify-end">
+          <Field label="More service details">
+            <Select
+              value={
+                ['more-playbook', 'more-history', 'more-assignments'].includes(
+                  tab,
+                )
+                  ? tab
+                  : ''
+              }
+              onChange={(event) =>
+                event.target.value && setTab(event.target.value)
+              }
+            >
+              <option value="">More…</option>
+              <option value="more-playbook">Playbook</option>
+              {can(user, 'services', 'history.view') && (
+                <option value="more-history">History</option>
+              )}
+              <option value="more-assignments">Assignment controls</option>
+            </Select>
+          </Field>
+        </div>
+      )}
+      {!template && tab === 'overview' && (
+        <div className="grid gap-4 xl:grid-cols-3">
+          <Card title="Scope summary" className="grid content-start gap-3">
+            <p className="m-0 whitespace-pre-wrap text-sm text-text-secondary">
+              {record.scope || 'No service scope has been recorded.'}
+            </p>
+            {record.exclusions && (
+              <p className="m-0 text-sm">
+                <strong>Exclusions</strong>
+                <br />
+                {record.exclusions}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <small className="text-text-muted">Priority</small>
+                <p className="m-0 font-medium">
+                  {humanize(record.priority ?? 'normal')}
+                </p>
+              </div>
+              <div>
+                <small className="text-text-muted">Visibility</small>
+                <p className="m-0 font-medium">
+                  {record.shared ? 'Shared' : 'Internal only'}
+                </p>
+              </div>
+            </div>
+          </Card>
+          <Card title="Deliverables" className="grid content-start gap-3">
+            {(record.deliverables ?? []).length ? (
+              record.deliverables.map((item) => (
+                <div
+                  key={String(item.deliverableId ?? item.name)}
+                  className="flex items-center justify-between gap-3 border-b border-border py-2 text-sm"
+                >
+                  <div>
+                    <strong>{item.name}</strong>
+                    <p className="m-0 text-xs text-text-muted">
+                      {humanize(item.frequency)} · target {item.target}
+                    </p>
+                  </div>
+                  <Badge tone={item.evidenceRequired ? 'info' : 'neutral'}>
+                    {item.evidenceRequired
+                      ? 'Evidence required'
+                      : 'Evidence optional'}
+                  </Badge>
+                </div>
+              ))
+            ) : (
+              <EmptyState compact>No deliverables are configured.</EmptyState>
+            )}
+          </Card>
+          <Card title="Key details" className="grid content-start gap-3">
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <dt>Type</dt>
+                <dd>{record.category || 'General'}</dd>
+              </div>
+              <div>
+                <dt>Delivery</dt>
+                <dd>
+                  {[
+                    ...new Set(
+                      (record.deliverables ?? []).map((item) =>
+                        humanize(item.frequency),
+                      ),
+                    ),
+                  ].join(', ') || 'Not configured'}
+                </dd>
+              </div>
+              <div>
+                <dt>Owner</dt>
+                <dd>{owner?.name ?? 'Unassigned'}</dd>
+              </div>
+              <div>
+                <dt>Team</dt>
+                <dd>
+                  {deliveryTeam.map((person) => person.name).join(', ') ||
+                    'Not assigned'}
+                </dd>
+              </div>
+              <div>
+                <dt>Current target</dt>
+                <dd>{currentTarget || '—'}</dd>
+              </div>
+              <div>
+                <dt>Delivered</dt>
+                <dd>
+                  {currentTarget
+                    ? `${currentDelivered} (${deliveryProgress}%)`
+                    : '—'}
+                </dd>
+              </div>
+            </dl>
+          </Card>
+          <Card title="Linked projects" className="grid content-start gap-3">
+            <Notice error={projects.error} />
+            {projects.pending && (
+              <div className="h-12 animate-pulse rounded-lg bg-primary-soft" />
+            )}
+            {projects.data?.items?.length
+              ? projects.data.items.slice(0, 4).map((project) => (
+                  <Link
+                    className="flex items-center justify-between gap-2 border-b border-border py-2 text-sm"
+                    key={project.id}
+                    to={'/projects/' + project.id}
+                  >
+                    {project.name}
+                    <ExternalLink size={15} />
+                  </Link>
+                ))
+              : !projects.pending && (
+                  <EmptyState compact>
+                    {can(user, 'projects', 'view')
+                      ? 'No projects are linked to this service.'
+                      : 'Projects are not available to your role.'}
+                  </EmptyState>
+                )}
+          </Card>
+          <Card title="Tasks" className="grid content-start gap-3">
+            <Notice error={tasks.error} />
+            <p className="m-0 text-sm text-text-secondary">
+              {tasks.data?.summary
+                ? `${tasks.data.summary.open} open · ${tasks.data.summary.inProgress} in progress · ${tasks.data.summary.blocked} blocked · ${tasks.data.summary.overdue} overdue`
+                : 'Task summary is not available yet.'}
+            </p>
+            <Link
+              className="text-sm font-medium text-primary"
+              to={'/tasks?serviceId=' + record.id}
+            >
+              View linked tasks
+            </Link>
+          </Card>
+          <Card title="Approvals" className="grid content-start gap-3">
+            <Notice error={approvals.error || linkedWork.error} />
+            {linkedApprovals.length ? (
+              linkedApprovals.slice(0, 4).map((item) => (
+                <div
+                  className="flex items-center justify-between gap-2 border-b border-border py-2 text-sm"
+                  key={item.id}
+                >
+                  <span>{item.name}</span>
+                  <Badge
+                    tone={
+                      item.stage === 'approved'
+                        ? 'success'
+                        : item.stage === 'changes_requested'
+                          ? 'warning'
+                          : 'info'
+                    }
+                  >
+                    {humanize(item.stage)}
+                  </Badge>
+                </div>
+              ))
+            ) : (
+              <EmptyState compact>
+                {can(user, 'approvals', 'view') && can(user, 'work', 'view')
+                  ? 'No approvals are linked to service work.'
+                  : 'Approvals are not available to your role.'}
+              </EmptyState>
+            )}
+            <Link
+              className="text-sm font-medium text-primary"
+              to={'/approvals?' + scopeParams}
+            >
+              View approvals
+            </Link>
+          </Card>
+          <Card
+            title="Delivery performance"
+            className="grid content-start gap-3"
+          >
+            <p className="m-0 text-sm text-text-secondary">
+              Current-period delivery from scheduled service records.
+            </p>
+            <p className="m-0 font-display text-3xl font-semibold tabular-nums">
+              {currentTarget ? `${deliveryProgress}%` : '—'}
+            </p>
+            <div className="h-2 overflow-hidden rounded-full bg-primary-soft">
+              <span
+                className="block h-full rounded-full bg-primary"
+                style={{ width: `${deliveryProgress}%` }}
+              />
+            </div>
+            <p className="m-0 text-sm">
+              {currentDelivered} of {currentTarget} units delivered
+            </p>
+          </Card>
+          <Card title="Open risks" className="grid content-start gap-3">
+            <Notice error={serviceRisks.error} />
+            {serviceRisks.data?.length ? (
+              serviceRisks.data.slice(0, 3).map((risk) => (
+                <div
+                  className="flex items-center justify-between gap-2 border-b border-border py-2 text-sm"
+                  key={risk.id}
+                >
+                  <span>{risk.title}</span>
+                  <Badge
+                    tone={
+                      risk.severity === 'high'
+                        ? 'danger'
+                        : risk.severity === 'medium'
+                          ? 'warning'
+                          : 'info'
+                    }
+                  >
+                    {humanize(risk.severity)}
+                  </Badge>
+                </div>
+              ))
+            ) : (
+              <EmptyState compact>
+                {can(user, 'risks', 'view')
+                  ? 'No open service risks.'
+                  : 'Risks are not available to your role.'}
+              </EmptyState>
+            )}
+          </Card>
+          <Card
+            title="Renewal information"
+            className="grid content-start gap-3"
+          >
+            <p className="m-0 text-sm">
+              {record.renewalAt
+                ? `Renewal date: ${record.renewalAt}`
+                : 'No renewal date is scheduled.'}
+            </p>
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <dt>Type</dt>
+                <dd>{record.renewalType || 'Not specified'}</dd>
+              </div>
+              <div>
+                <dt>Notice</dt>
+                <dd>
+                  {record.noticePeriodDays == null
+                    ? 'Not specified'
+                    : `${record.noticePeriodDays} days`}
+                </dd>
+              </div>
+              <div>
+                <dt>Auto-renewal</dt>
+                <dd>{record.autoRenewal ? 'Enabled' : 'Disabled'}</dd>
+              </div>
+            </dl>
+          </Card>
+        </div>
       )}
       {(template || tab === 'deliverables') && (
         <Card className="grid gap-4">
@@ -561,7 +1291,206 @@ function PlanDetails({ record, template, user, refresh, close }) {
           )}
         </Card>
       )}
-      {!template && tab === 'playbook' && (
+      {!template && tab === 'projects' && (
+        <Card title={`Linked projects · ${projects.data?.total ?? 0}`}>
+          <Notice error={projects.error} />
+          {projects.data?.items?.length ? (
+            <Table>
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Status</th>
+                  <th>Due date</th>
+                  <th>Progress</th>
+                </tr>
+              </thead>
+              <tbody>
+                {projects.data.items.map((project) => (
+                  <tr key={project.id}>
+                    <td>
+                      <Link
+                        className="font-medium text-primary"
+                        to={'/projects/' + project.id}
+                      >
+                        {project.name}
+                      </Link>
+                      <small className="block">{project.code}</small>
+                    </td>
+                    <td>
+                      <Badge
+                        tone={
+                          project.status === 'active' ? 'success' : 'neutral'
+                        }
+                      >
+                        {humanize(project.status)}
+                      </Badge>
+                    </td>
+                    <td>
+                      {project.dueAt
+                        ? new Date(project.dueAt).toLocaleDateString()
+                        : '—'}
+                    </td>
+                    <td>
+                      {project.progress == null ? '—' : `${project.progress}%`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          ) : (
+            !projects.pending && (
+              <EmptyState>No projects are linked to this service.</EmptyState>
+            )
+          )}
+        </Card>
+      )}
+      {!template && tab === 'tasks' && (
+        <Card title={`Linked tasks · ${tasks.data?.total ?? 0}`}>
+          <Notice error={tasks.error} />
+          {tasks.data?.items?.length ? (
+            <Table>
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Status</th>
+                  <th>Priority</th>
+                  <th>Due date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tasks.data.items.map((task) => (
+                  <tr key={task.id}>
+                    <td>{task.name}</td>
+                    <td>
+                      <Badge
+                        tone={
+                          task.status === 'done'
+                            ? 'success'
+                            : task.status === 'blocked'
+                              ? 'danger'
+                              : 'info'
+                        }
+                      >
+                        {humanize(task.status)}
+                      </Badge>
+                    </td>
+                    <td>{humanize(task.priority)}</td>
+                    <td>
+                      {task.dueAt
+                        ? new Date(task.dueAt).toLocaleDateString()
+                        : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          ) : (
+            !tasks.pending && (
+              <EmptyState>No tasks are linked to this service.</EmptyState>
+            )
+          )}
+        </Card>
+      )}
+      {!template && tab === 'approvals' && (
+        <Card title={`Linked approvals · ${linkedApprovals.length}`}>
+          <Notice error={approvals.error || linkedWork.error} />
+          {linkedApprovals.length ? (
+            <Table>
+              <thead>
+                <tr>
+                  <th>Approval</th>
+                  <th>Stage</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody>
+                {linkedApprovals.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.name}</td>
+                    <td>
+                      <Badge
+                        tone={
+                          item.stage === 'approved'
+                            ? 'success'
+                            : item.stage === 'changes_requested'
+                              ? 'warning'
+                              : 'info'
+                        }
+                      >
+                        {humanize(item.stage)}
+                      </Badge>
+                    </td>
+                    <td>
+                      {item.updatedAt
+                        ? new Date(item.updatedAt).toLocaleDateString()
+                        : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          ) : (
+            !approvals.pending && (
+              <EmptyState>
+                {can(user, 'work', 'view')
+                  ? 'No approvals are linked to service work.'
+                  : 'Service-linked approvals cannot be matched for your current permissions.'}
+              </EmptyState>
+            )
+          )}
+        </Card>
+      )}
+      {!template && tab === 'renewal' && (
+        <Card title="Renewal information" className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <small className="text-text-muted">Renewal date</small>
+            <p className="font-medium">{record.renewalAt ?? 'Not scheduled'}</p>
+          </div>
+          <div>
+            <small className="text-text-muted">Renewal type</small>
+            <p className="font-medium">
+              {record.renewalType || 'Not specified'}
+            </p>
+          </div>
+          <div>
+            <small className="text-text-muted">Notice period</small>
+            <p className="font-medium">
+              {record.noticePeriodDays == null
+                ? 'Not specified'
+                : `${record.noticePeriodDays} days`}
+            </p>
+          </div>
+          <div>
+            <small className="text-text-muted">Automatic renewal</small>
+            <p className="font-medium">
+              {record.autoRenewal ? 'Enabled' : 'Disabled'}
+            </p>
+          </div>
+          {editable && (
+            <div className="sm:col-span-2">
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={() => setEditing(true)}
+              >
+                Edit renewal information
+              </Button>
+            </div>
+          )}
+        </Card>
+      )}
+      {!template && tab === 'risks' && can(user, 'risks', 'view') && (
+        <RiskList
+          project={record}
+          user={user}
+          scopeType="service"
+          scopeId={record.id}
+          scopeTitle="Service risks"
+          staff={riskStaff}
+          showHealth={false}
+        />
+      )}
+      {!template && tab === 'more-playbook' && (
         <Card className="grid gap-3">
           <h3>Service playbook</h3>
           <p>Approval: {humanize(record.playbook?.approval ?? 'none')}</p>
@@ -578,7 +1507,7 @@ function PlanDetails({ record, template, user, refresh, close }) {
           </ol>
         </Card>
       )}
-      {!template && tab === 'schedule' && (
+      {!template && tab === 'timeline' && (
         <Card className="grid gap-4">
           <h3>Generated schedule</h3>
           <Notice error={schedule.error} />
@@ -633,7 +1562,7 @@ function PlanDetails({ record, template, user, refresh, close }) {
           )}
         </Card>
       )}
-      {!template && tab === 'history' && (
+      {!template && tab === 'more-history' && (
         <Card className="grid gap-3">
           <h3>Service history</h3>
           <Notice error={history.error} />
@@ -662,7 +1591,40 @@ function PlanDetails({ record, template, user, refresh, close }) {
           ))}
         </Card>
       )}
-      {!template && tab === 'assignments' && (
+      {!template && tab === 'activity' && (
+        <Card title="Service activity">
+          <Notice error={activity.error} />
+          {activity.pending && (
+            <div className="h-16 animate-pulse rounded-lg bg-primary-soft" />
+          )}
+          {activity.data?.length ? (
+            <ol className="grid gap-3">
+              {activity.data.map((item) => (
+                <li className="border-l-2 border-primary pl-4" key={item.id}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>{humanize(item.action)}</strong>
+                    <time className="text-xs text-text-muted">
+                      {item.createdAt
+                        ? new Date(item.createdAt).toLocaleString()
+                        : '—'}
+                    </time>
+                  </div>
+                  <p className="m-0 mt-1 text-sm text-text-secondary">
+                    {item.actorName}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            !activity.pending && (
+              <EmptyState>
+                No activity has been recorded for this service.
+              </EmptyState>
+            )
+          )}
+        </Card>
+      )}
+      {!template && tab === 'more-assignments' && (
         <Card className="grid gap-3">
           <h3>Assignment</h3>
           <p>
@@ -913,14 +1875,21 @@ function PlanDetails({ record, template, user, refresh, close }) {
   );
 }
 
-function PlanList({ user, template, recordId, select }) {
+function PlanList({
+  user,
+  template,
+  archived = false,
+  recordId,
+  select,
+  creating,
+  setCreating,
+}) {
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [category, setCategory] = useState('all');
   const [page, setPage] = useState(1);
-  const [creating, setCreating] = useState(false);
   const [density, setDensity] = useState('compact');
   const refresh = () => setRevision((value) => value + 1);
   const base = template ? '/service-templates' : '/services';
@@ -931,10 +1900,19 @@ function PlanList({ user, template, recordId, select }) {
   const scope = scopes.find((item) => scopeKey(item) === filter);
   const listUrl = template
     ? `${base}?${new URLSearchParams({ search, page: String(page), pageSize: '20' })}`
-    : `${urlWithScope(base, scope)}${urlWithScope(base, scope).includes('?') ? '&' : '?'}${new URLSearchParams({ search, status, category, page: String(page), pageSize: '20' })}`;
+    : `${urlWithScope(base, scope)}${urlWithScope(base, scope).includes('?') ? '&' : '?'}${new URLSearchParams({ search, status, category, archived: String(archived), page: String(page), pageSize: '20' })}`;
   const records = useResource(listUrl, revision);
+  const portfolio = useResource(
+    !template ? '/services/portfolio' : null,
+    revision,
+  );
   const selection = useResource(
-    recordId ? base + '/' + encodeURIComponent(recordId) : null,
+    recordId
+      ? base +
+          '/' +
+          encodeURIComponent(recordId) +
+          (archived ? '?archived=1' : '')
+      : null,
     revision,
   );
   const canCreate = can(
@@ -958,303 +1936,542 @@ function PlanList({ user, template, recordId, select }) {
     : (records.data?.total ?? 0);
 
   return (
-    <div className="grid gap-4">
-      <Notice error={options.error || plans.error || selection.error} />
-      <FilterToolbar>
-        <div className="flex flex-wrap items-end gap-3">
-          {!template && (
-            <ScopeSelect
-              scopes={scopes}
-              filter
-              value={filter}
-              label="Filter services by client or project"
-              onChange={(value) => {
-                setFilter(value);
-                select(null);
-              }}
-            />
-          )}
-          <DebouncedSearch
-            aria-label="Search services"
-            value={search}
-            onSearch={(term) => {
-              setSearch(term);
-              setPage(1);
-            }}
-            placeholder="Search plan name or code"
-            className="max-w-sm"
-          />
-          {!template && (
-            <FilterSelect
-              label="Status"
-              value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="all">All statuses</option>
-              <option value="active">Active</option>
-              <option value="paused">Paused</option>
-              <option value="ended">Ended</option>
-            </FilterSelect>
-          )}
-          {!template && (
-            <FilterSelect
-              label="Service type"
-              value={category}
-              onChange={(event) => {
-                setCategory(event.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="all">All types</option>
-              {['General', 'SEO', 'GMB', 'Ads', 'Social', 'Content'].map(
-                (item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ),
-              )}
-            </FilterSelect>
-          )}
-          {canCreate && (
-            <Button
-              variant="primary"
-              type="button"
-              onClick={() => setCreating(!creating)}
-            >
-              {creating
-                ? 'Close form'
-                : template
-                  ? 'New reusable plan'
-                  : 'Assign service'}
-            </Button>
-          )}
-        </div>
-      </FilterToolbar>
-      {!template && records.data?.summary && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard
-            label="Assigned services"
-            value={records.data.summary.total}
-            icon={Layers3}
-            tone="primary"
-            note="Matches the selected scope and search"
-          />
-          <StatCard
-            label="Active"
-            value={records.data.summary.active}
-            icon={Activity}
-            tone="success"
-          />
-          <StatCard
-            label="Paused"
-            value={records.data.summary.paused}
-            icon={CirclePause}
-            tone="warning"
-          />
-          <StatCard
-            label="Ended"
-            value={records.data.summary.ended}
-            icon={RotateCcw}
-            tone="info"
-          />
-        </div>
-      )}
-      <Modal
-        title={template ? 'New reusable service plan' : 'Assign service'}
-        open={creating}
-        onClose={cancel}
-        width="max-w-5xl"
-      >
-        {creating &&
-          (template ? (
-            <PlanEditor
-              heading="New reusable plan"
-              action={action}
-              cancel={cancel}
-              save={(fields) =>
-                action.run(
-                  () => api.post(base, fields),
-                  'Plan created.',
-                  ({ data }) => {
-                    select(data.id);
-                    cancel();
-                  },
-                )
-              }
-            />
-          ) : (
-            <NewAssignment
-              scopes={scopes}
-              templates={plans.data ?? []}
-              refresh={refresh}
-              select={select}
-              cancel={cancel}
-            />
-          ))}
-      </Modal>
-      <LoadState
-        resource={records}
-        empty={
-          template
-            ? 'No reusable plans yet.'
-            : 'No services assigned to this scope.'
-        }
-      />
-      {!template && !records.pending && !records.error && rows.length === 0 && (
-        <EmptyState>No assigned services match these filters.</EmptyState>
-      )}
-      {template && !records.pending && !records.error && rows.length === 0 && (
-        <EmptyState>No reusable plans match this search.</EmptyState>
-      )}
-      {rows.length > 0 && (
-        <Card
-          title={
-            template
-              ? `Reusable plans · ${totalRows}`
-              : `Assigned services · ${totalRows}`
+    <>
+      <div className={`grid gap-4 ${selection.data ? 'hidden' : ''}`}>
+        <Notice
+          error={
+            options.error || plans.error || selection.error || portfolio.error
           }
-          action={<TableDensityToggle value={density} onChange={setDensity} />}
-          className="shadow-sm"
-        >
-          <Table density={density}>
-            <thead>
-              <tr>
-                <th scope="col">Plan</th>
-                {!template && <th scope="col">Client or project</th>}
-                <th scope="col">Deliverables</th>
-                <th scope="col">Frequencies</th>
-                {!template && (
-                  <>
-                    <th scope="col">Current period</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Visibility</th>
-                  </>
+        />
+        <FilterToolbar>
+          <div className="flex flex-wrap items-end gap-3">
+            {!template && (
+              <ScopeSelect
+                scopes={scopes}
+                filter
+                value={filter}
+                label="Filter services by client or project"
+                onChange={(value) => {
+                  setFilter(value);
+                  select(null);
+                }}
+              />
+            )}
+            <DebouncedSearch
+              aria-label="Search services"
+              value={search}
+              onSearch={(term) => {
+                setSearch(term);
+                setPage(1);
+              }}
+              placeholder="Search plan name or code"
+              className="max-w-sm"
+            />
+            {!template && (
+              <FilterSelect
+                label="Status"
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="paused">Paused</option>
+                <option value="ended">Ended</option>
+              </FilterSelect>
+            )}
+            {!template && (
+              <FilterSelect
+                label="Service type"
+                value={category}
+                onChange={(event) => {
+                  setCategory(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="all">All types</option>
+                {['General', 'SEO', 'GMB', 'Ads', 'Social', 'Content'].map(
+                  (item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ),
                 )}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((item) => (
-                <tr
-                  key={item.id}
-                  className={
-                    recordId === item.id ? 'bg-primary-soft' : undefined
-                  }
-                >
-                  <td>
-                    <Button
-                      variant="quiet"
-                      type="button"
-                      onClick={() => select(item.id)}
-                    >
-                      {item.name}
-                    </Button>
-                    {!template && (
-                      <small>
-                        {item.templateId ? 'From reusable plan' : 'Custom plan'}
-                      </small>
-                    )}
-                  </td>
+              </FilterSelect>
+            )}
+            {canCreate && template && (
+              <Button
+                variant="primary"
+                type="button"
+                onClick={() => setCreating(!creating)}
+              >
+                {creating ? 'Close form' : 'New reusable plan'}
+              </Button>
+            )}
+          </div>
+        </FilterToolbar>
+        {!template && !archived && portfolio.data && (
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <StatCard
+              label="Service plans"
+              value={portfolio.data.servicePlans}
+              icon={Layers3}
+              tone="primary"
+            />
+            <StatCard
+              label="Active assignments"
+              value={portfolio.data.activeAssignments}
+              icon={Activity}
+              tone="success"
+            />
+            <StatCard
+              label="Clients receiving"
+              value={portfolio.data.clientsReceiving}
+              icon={Users}
+              tone="info"
+            />
+            <StatCard
+              label="Deliverables due · 7 days"
+              value={portfolio.data.deliverablesDue}
+              icon={CalendarDays}
+              tone="purple"
+            />
+            <StatCard
+              label="Completion"
+              value={
+                portfolio.data.completion == null
+                  ? '—'
+                  : `${portfolio.data.completion}%`
+              }
+              icon={ClipboardCheck}
+              tone="success"
+            />
+            <StatCard
+              label="Missed work items"
+              value={portfolio.data.missed}
+              icon={AlertTriangle}
+              tone="danger"
+            />
+            <StatCard
+              label="Open service risks"
+              value={portfolio.data.atRisk ?? '—'}
+              icon={AlertTriangle}
+              tone="warning"
+            />
+            <StatCard
+              label="Paused"
+              value={portfolio.data.paused}
+              icon={CirclePause}
+              tone="info"
+            />
+          </div>
+        )}
+        {template && (
+          <Modal
+            title={template ? 'New reusable service plan' : 'Assign service'}
+            open={creating}
+            onClose={cancel}
+            width="max-w-5xl"
+          >
+            {creating && (
+              <PlanEditor
+                heading="New reusable plan"
+                action={action}
+                cancel={cancel}
+                save={(fields) =>
+                  action.run(
+                    () => api.post(base, fields),
+                    'Plan created.',
+                    ({ data }) => {
+                      select(data.id);
+                      cancel();
+                    },
+                  )
+                }
+              />
+            )}
+          </Modal>
+        )}
+        {!template && creating && (
+          <NewAssignment
+            scopes={scopes}
+            templates={plans.data ?? []}
+            refresh={refresh}
+            select={select}
+            cancel={cancel}
+          />
+        )}
+        <LoadState
+          resource={records}
+          empty={
+            template
+              ? 'No reusable plans yet.'
+              : 'No services assigned to this scope.'
+          }
+        />
+        {!template &&
+          !records.pending &&
+          !records.error &&
+          rows.length === 0 && (
+            <EmptyState>No assigned services match these filters.</EmptyState>
+          )}
+        {template &&
+          !records.pending &&
+          !records.error &&
+          rows.length === 0 && (
+            <EmptyState>No reusable plans match this search.</EmptyState>
+          )}
+        {rows.length > 0 && (
+          <Card
+            title={
+              template
+                ? `Reusable plans · ${totalRows}`
+                : `Assigned services · ${totalRows}`
+            }
+            action={
+              <TableDensityToggle value={density} onChange={setDensity} />
+            }
+            className="shadow-sm"
+          >
+            <Table density={density}>
+              <thead>
+                <tr>
                   {!template && (
-                    <td>
-                      {scopes.find(
-                        (entry) => scopeKey(entry) === scopeKey(item),
-                      )?.label ?? 'Assigned scope'}
-                    </td>
+                    <th scope="col">
+                      <span className="sr-only">Select</span>
+                    </th>
                   )}
-                  <td>{item.deliverables.length}</td>
-                  <td>
-                    {[
-                      ...new Set(
-                        item.deliverables.map(({ frequency }) =>
-                          humanize(frequency),
-                        ),
-                      ),
-                    ].join(', ')}
-                  </td>
+                  <th scope="col">
+                    {template ? 'Plan' : 'Service assignment'}
+                  </th>
+                  {!template && <th scope="col">Client</th>}
+                  {!template && <th scope="col">Category</th>}
+                  {template && <th scope="col">Deliverables</th>}
+                  {template && <th scope="col">Frequencies</th>}
                   {!template && (
                     <>
-                      <td>
-                        {item.currentPeriod?.delivered ?? 0} /{' '}
-                        {item.currentPeriod?.target ?? 0}
-                      </td>
-                      <td>
-                        <Badge
-                          tone={
-                            item.status === 'active'
-                              ? 'success'
-                              : item.status === 'paused'
-                                ? 'warning'
-                                : 'neutral'
-                          }
-                        >
-                          {humanize(item.status)}
-                        </Badge>
-                      </td>
-                      <td>{item.shared ? 'Shared' : 'Internal'}</td>
+                      <th scope="col">Target</th>
+                      <th scope="col">Delivered</th>
+                      <th scope="col">Progress</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </>
                   )}
                 </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-      )}
-      {totalRows > 0 && (
-        <Pagination
-          page={records.data?.page ?? 1}
-          pages={Math.ceil(totalRows / (records.data?.pageSize ?? 20))}
-          onPageChange={setPage}
-          label="Service pages"
+              </thead>
+              <tbody>
+                {rows.map((item) => (
+                  <tr
+                    key={item.id}
+                    className={
+                      recordId === item.id ? 'bg-primary-soft' : undefined
+                    }
+                  >
+                    {!template && (
+                      <td>
+                        <input
+                          aria-label={'Select ' + item.name}
+                          type="checkbox"
+                        />
+                      </td>
+                    )}
+                    <td>
+                      <Button
+                        variant="quiet"
+                        type="button"
+                        onClick={() => select(item.id)}
+                      >
+                        {item.name}
+                      </Button>
+                      {!template && (
+                        <small className="block text-xs text-text-muted">
+                          {item.code ||
+                            (item.templateId ? 'Reusable plan' : 'Custom plan')}
+                        </small>
+                      )}
+                    </td>
+                    {!template && (
+                      <td>
+                        {scopes
+                          .find((entry) => scopeKey(entry) === scopeKey(item))
+                          ?.label?.replace(/^Client · /, '')
+                          .replace(/^Project · /, '') ?? 'Assigned client'}
+                      </td>
+                    )}
+                    {!template && (
+                      <td>
+                        <Badge tone="primary">
+                          {item.category || 'General'}
+                        </Badge>
+                      </td>
+                    )}
+                    {template && <td>{item.deliverables.length}</td>}
+                    {template && (
+                      <td>
+                        {[
+                          ...new Set(
+                            item.deliverables.map(({ frequency }) =>
+                              humanize(frequency),
+                            ),
+                          ),
+                        ].join(', ')}
+                      </td>
+                    )}
+                    {!template && (
+                      <>
+                        <td>{item.currentPeriod?.target ?? 0}</td>
+                        <td>{item.currentPeriod?.delivered ?? 0}</td>
+                        <td>
+                          <div className="flex min-w-28 items-center gap-2">
+                            <div className="h-2 flex-1 overflow-hidden rounded-full bg-primary-soft">
+                              <span
+                                className="block h-full rounded-full bg-primary"
+                                style={{
+                                  width: `${item.currentPeriod?.target ? Math.min(100, Math.round((item.currentPeriod.delivered / item.currentPeriod.target) * 100)) : 0}%`,
+                                }}
+                              />
+                            </div>
+                            <span className="tabular-nums text-xs">
+                              {item.currentPeriod?.target
+                                ? Math.min(
+                                    100,
+                                    Math.round(
+                                      (item.currentPeriod.delivered /
+                                        item.currentPeriod.target) *
+                                        100,
+                                    ),
+                                  )
+                                : 0}
+                              %
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <Badge
+                            tone={
+                              item.status === 'active'
+                                ? 'success'
+                                : item.status === 'paused'
+                                  ? 'warning'
+                                  : 'neutral'
+                            }
+                          >
+                            {humanize(item.status)}
+                          </Badge>
+                        </td>
+                        <td>
+                          <Button
+                            variant="ghost"
+                            icon={MoreHorizontal}
+                            type="button"
+                            aria-label={'Open ' + item.name}
+                            onClick={() => select(item.id)}
+                          >
+                            •••
+                          </Button>
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </Card>
+        )}
+        {totalRows > 0 && (
+          <Pagination
+            page={records.data?.page ?? 1}
+            pages={Math.ceil(totalRows / (records.data?.pageSize ?? 20))}
+            onPageChange={setPage}
+            label="Service pages"
+          />
+        )}
+        {selection.pending && <Notice>Loading plan…</Notice>}
+      </div>
+      {selection.data && (
+        <PlanDetails
+          key={selection.data.id}
+          record={selection.data}
+          template={template}
+          user={user}
+          refresh={refresh}
+          close={() => select(null)}
         />
       )}
-      {selection.pending && <Notice>Loading plan…</Notice>}
-      {selection.data && (
-        <SideDrawer
-          title={selection.data.name}
-          open
-          onClose={() => select(null)}
-        >
-          <PlanDetails
-            key={selection.data.id}
-            record={selection.data}
-            template={template}
-            user={user}
-            refresh={refresh}
-            close={() => select(null)}
-          />
-        </SideDrawer>
-      )}
-    </div>
+    </>
   );
 }
 
 export function ServiceManagement({ user }) {
   const [params, setParams] = useSearchParams();
-  const template = params.get('tab') === 'plans';
+  const [creating, setCreating] = useState(false);
+  const requestedTab = params.get('tab') || 'overview';
+  const tab = requestedTab === 'plans' ? 'service-catalog' : requestedTab;
+  const template = tab === 'service-catalog';
+  const archived = tab === 'archived';
   const select = (id) =>
-    setParams({ ...(template && { tab: 'plans' }), ...(id && { record: id }) });
+    setParams({
+      ...((template || archived) && {
+        tab: template ? 'service-catalog' : 'archived',
+      }),
+      ...(id && { record: id }),
+    });
+  const changeTab = (value) => {
+    setCreating(false);
+    setParams(value === 'overview' ? {} : { tab: value });
+  };
   return (
     <>
-      <PageHeading title="Service Management" />
-      <Tabs
-        label="Service Management sections"
-        tabs={[
-          { value: 'assigned', label: 'Assigned services' },
-          { value: 'plans', label: 'Reusable plans' },
-        ]}
-        value={template ? 'plans' : 'assigned'}
-        onChange={(value) => setParams(value === 'plans' ? { tab: value } : {})}
-      />
-      <PlanList
-        key={String(template)}
-        user={user}
-        template={template}
-        recordId={params.get('record')}
-        select={select}
-      />
+      {!params.get('record') && (
+        <PageHeading
+          title="Service Management"
+          description="Manage service plans, assignments, schedules and delivery performance."
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={() => changeTab('service-catalog')}
+              >
+                Service catalog
+              </Button>
+              {can(user, 'services', 'create') && (
+                <Button
+                  variant="primary"
+                  type="button"
+                  onClick={() => {
+                    changeTab('assigned-services');
+                    setCreating(true);
+                  }}
+                >
+                  Assign service
+                </Button>
+              )}
+            </div>
+          }
+        />
+      )}
+      {!params.get('record') && (
+        <Tabs
+          label="Service Management sections"
+          tabs={[
+            { value: 'overview', label: 'Overview' },
+            { value: 'assigned-services', label: 'Assigned services' },
+            { value: 'service-catalog', label: 'Service catalog' },
+            ...(can(user, 'services', 'schedule.view')
+              ? [
+                  { value: 'delivery-schedule', label: 'Delivery schedule' },
+                  { value: 'performance', label: 'Performance' },
+                ]
+              : []),
+            { value: 'archived', label: 'Archived' },
+          ]}
+          value={tab}
+          onChange={changeTab}
+        />
+      )}
+      {[
+        'overview',
+        'assigned-services',
+        'service-catalog',
+        'archived',
+      ].includes(tab) ? (
+        <PlanList
+          key={String(template) + tab}
+          user={user}
+          template={template}
+          archived={archived}
+          recordId={params.get('record')}
+          select={select}
+          creating={creating}
+          setCreating={setCreating}
+        />
+      ) : (
+        <ServiceDataTab type={tab} />
+      )}
     </>
+  );
+}
+
+function ServiceDataTab({ type }) {
+  const [revision, setRevision] = useState(0);
+  const resource = useResource('/services/portfolio/schedule', revision);
+  const entries = resource.data ?? [];
+  const title =
+    type === 'performance' ? 'Delivery performance' : 'Delivery schedule';
+  return (
+    <div className="grid gap-4 pt-4">
+      <Card
+        title={title}
+        action={
+          <Button
+            variant="secondary"
+            type="button"
+            onClick={() => setRevision((value) => value + 1)}
+          >
+            Refresh
+          </Button>
+        }
+      >
+        <Notice error={resource.error} />
+        {resource.pending && (
+          <div className="h-24 animate-pulse rounded-xl bg-primary-soft" />
+        )}
+        {!resource.pending && !resource.error && entries.length === 0 && (
+          <EmptyState>
+            {type === 'performance'
+              ? 'No delivery performance data is available for the current period.'
+              : 'No scheduled service delivery is available for the current period.'}
+          </EmptyState>
+        )}
+        {entries.length > 0 && (
+          <Table>
+            <thead>
+              <tr>
+                <th>Service</th>
+                <th>Deliverable</th>
+                <th>Target</th>
+                <th>Delivered</th>
+                <th>Progress</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((entry, index) => (
+                <tr
+                  key={
+                    entry.id ??
+                    `${entry.serviceId}-${entry.deliverableId}-${index}`
+                  }
+                >
+                  <td>{entry.serviceName}</td>
+                  <td>{entry.deliverableName}</td>
+                  <td>{entry.target}</td>
+                  <td>{entry.delivered}</td>
+                  <td>{entry.progress}%</td>
+                  <td>
+                    <Badge
+                      tone={
+                        entry.paceStatus === 'on_track'
+                          ? 'success'
+                          : entry.paceStatus === 'behind'
+                            ? 'danger'
+                            : 'warning'
+                      }
+                    >
+                      {humanize(entry.paceStatus)}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </div>
   );
 }

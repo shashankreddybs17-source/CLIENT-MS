@@ -31,6 +31,7 @@
   --color-primary: #50234c;
   --color-primary-hover: #3a1737;
   --color-primary-soft: #f0e2ee;
+  --color-primary-subtle: #e8cfe5;
   --color-teal: #3a1737;
   --color-teal-soft: #fff1c2;
   --color-page: #f8f1f7;
@@ -49,6 +50,9 @@
   --color-danger: #b91c1c;
   --color-danger-soft: #fee2e2;
   --color-danger-ink: #b91c1c;
+  --color-health-good: #15803d;
+  --color-health-warn: #b07e0c;
+  --color-health-bad: #b91c1c;
   --color-info: #0284c7;
   --color-info-soft: #e0f2fe;
   --color-info-ink: #075985;

@@ -10,6 +10,7 @@ import {
   EmptyState,
   Notice,
   StatCard,
+  InitialsAvatar,
   Button,
   Table,
   Tabs,
@@ -29,6 +30,8 @@ import {
   CalendarDays,
   ListChecks,
   Wrench,
+  ArrowLeft,
+  Zap,
 } from 'lucide-react';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -56,6 +59,8 @@ import {
 
 const sections = {
   overview: 'Overview',
+  company: 'Company',
+  actionCenter: 'Action Center',
   services: 'Services',
   projects: 'Projects',
   team: 'Team',
@@ -69,7 +74,27 @@ const sections = {
   calendar: 'Calendar',
 };
 
-function ClientOverviewMetrics({ client }) {
+const profileGroups = {
+  overview: { label: 'Overview', tabs: ['overview'] },
+  company: { label: 'Company', tabs: ['company', 'goals'] },
+  delivery: { label: 'Delivery', tabs: ['services', 'projects'] },
+  operations: {
+    label: 'Operations',
+    tabs: [
+      'onboarding',
+      'contracts',
+      'offboarding',
+      'assets',
+      'documents',
+      'calendar',
+    ],
+  },
+  relationship: { label: 'Relationship', tabs: ['team'] },
+  actionCenter: { label: 'Action Center', tabs: ['actionCenter'] },
+  activity: { label: 'Activity', tabs: ['activity'] },
+};
+
+function ClientOverviewMetrics({ client, attentionOnly = false }) {
   const resource = useResource(`/clients/${client.id}/overview`);
   const metrics = resource.data?.metrics ?? {};
   const cards = [
@@ -120,16 +145,56 @@ function ClientOverviewMetrics({ client }) {
       tone: metrics.onboarding.open ? 'info' : 'success',
     },
   ].filter(Boolean);
+  const attentionCards = [
+    metrics.tasks?.overdue !== undefined && {
+      label: 'Overdue tasks',
+      value: metrics.tasks.overdue,
+      icon: ClipboardList,
+      tone: metrics.tasks.overdue ? 'danger' : 'success',
+    },
+    metrics.approvals !== undefined && {
+      label: 'Pending approvals',
+      value: metrics.approvals,
+      icon: ClipboardCheck,
+      tone: metrics.approvals ? 'warning' : 'success',
+    },
+    metrics.requests !== undefined && {
+      label: 'Open requests',
+      value: metrics.requests,
+      icon: ListChecks,
+      tone: metrics.requests ? 'warning' : 'success',
+    },
+    metrics.renewals && {
+      label: 'Renewals in next 90 days',
+      value: metrics.renewals.upcoming,
+      note: metrics.renewals.nearestDate
+        ? `Next: ${metrics.renewals.nearestDate}`
+        : 'No upcoming renewals',
+      icon: CalendarDays,
+      tone: metrics.renewals.upcoming ? 'warning' : 'success',
+    },
+    metrics.onboarding && {
+      label: 'Open onboarding items',
+      value: metrics.onboarding.open,
+      icon: ClipboardCheck,
+      tone: metrics.onboarding.open ? 'info' : 'success',
+    },
+  ].filter(Boolean);
+  const displayedCards = attentionOnly
+    ? attentionCards.filter((card) => Number(card.value) > 0)
+    : cards;
   if (resource.pending)
     return <Notice>Loading authorized client metrics…</Notice>;
   if (resource.error) return <Notice error={resource.error} />;
-  if (!cards.length) return null;
+  if (attentionOnly && !displayedCards.length)
+    return <EmptyState>No outstanding client actions.</EmptyState>;
+  if (!displayedCards.length) return null;
   return (
     <section
       aria-label="Client overview metrics"
       className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3"
     >
-      {cards.map((card) => (
+      {displayedCards.map((card) => (
         <StatCard key={card.label} {...card} />
       ))}
     </section>
@@ -521,7 +586,6 @@ function Overview({
           </p>
         </Card>
       )}
-      {!archived && <ClientOwners client={client} user={user} />}
     </>
   );
 }
@@ -960,6 +1024,10 @@ export function ClientProfile({ user }) {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const [revision, setRevision] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const refresh = () => setRevision((value) => value + 1);
+  const editAction = useAction(refresh);
   const filterArchived = params.get('archived') === 'true';
   const resource = useResource(
     '/clients/' +
@@ -969,19 +1037,122 @@ export function ClientProfile({ user }) {
   );
   const client = resource.data;
   const archived = Boolean(client?.archivedAt);
-  const tabs = archived ? ['overview', 'activity'] : Object.keys(sections);
   const requested = params.get('tab');
-  const tab = tabs.includes(requested) ? requested : 'overview';
-  const refresh = () => setRevision((value) => value + 1);
+  const availableGroups = archived
+    ? ['overview', 'company', 'activity']
+    : Object.keys(profileGroups);
+  const tab = availableGroups.some((key) =>
+    profileGroups[key].tabs.includes(requested),
+  )
+    ? requested
+    : 'overview';
+  const groupKey =
+    availableGroups.find((key) => profileGroups[key].tabs.includes(tab)) ??
+    'overview';
+  const activeGroup = profileGroups[groupKey];
+  const setTab = (value) =>
+    setParams({
+      ...(value !== 'overview' && { tab: value }),
+      ...(archived && { archived: 'true' }),
+    });
 
   return (
     <>
-      <Link
-        className="cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-primary underline underline-offset-4 hover:text-primary-hover"
-        to={filterArchived ? '/clients?status=archived' : '/clients'}
-      >
-        Back to Client Management
-      </Link>
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <Link
+            className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+            to={filterArchived ? '/clients?status=archived' : '/clients'}
+          >
+            <ArrowLeft size={16} aria-hidden="true" /> Client Management
+          </Link>
+          <h1 className="mb-0 mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary">
+            Client 360
+          </h1>
+          {client && (
+            <p className="mb-0 mt-1 text-sm text-text-secondary">
+              Profile, delivery, relationships and activity for {client.name}.
+            </p>
+          )}
+        </div>
+        {client && !archived && (
+          <div className="flex flex-wrap items-center gap-2">
+            <details
+              className="relative"
+              open={quickOpen}
+              onToggle={(event) => setQuickOpen(event.currentTarget.open)}
+            >
+              <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-[10px] border border-border bg-white px-3 text-sm font-medium shadow-sm focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+                <Zap size={16} aria-hidden="true" /> Quick actions
+              </summary>
+              <div className="absolute right-0 z-20 mt-2 grid min-w-48 gap-1 rounded-xl border border-border bg-white p-1.5 shadow-xl">
+                {can(user, 'clients', 'communications.log') && (
+                  <button
+                    type="button"
+                    className="rounded-lg px-3 py-2 text-left text-sm hover:bg-page"
+                    onClick={() => {
+                      setTab('activity');
+                      setQuickOpen(false);
+                    }}
+                  >
+                    Log communication
+                  </button>
+                )}
+                {can(user, 'calendar', 'view') && (
+                  <button
+                    type="button"
+                    className="rounded-lg px-3 py-2 text-left text-sm hover:bg-page"
+                    onClick={() => {
+                      setTab('calendar');
+                      setQuickOpen(false);
+                    }}
+                  >
+                    Open calendar
+                  </button>
+                )}
+              </div>
+            </details>
+            {can(user, 'clients', 'handover') && (
+              <Button
+                variant="secondary"
+                className="!border-accent !bg-accent !text-text-primary"
+                onClick={() => setTab('team')}
+              >
+                Handover
+              </Button>
+            )}
+            {can(user, 'clients', 'edit') && (
+              <Button variant="primary" onClick={() => setEditing(true)}>
+                Edit client
+              </Button>
+            )}
+            <details className="relative">
+              <summary
+                aria-label="More client actions"
+                className="grid size-10 cursor-pointer list-none place-items-center rounded-[10px] border border-border bg-white text-lg shadow-sm hover:bg-page focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden"
+              >
+                •••
+              </summary>
+              <div className="absolute right-0 z-20 mt-2 grid min-w-48 gap-1 rounded-xl border border-border bg-white p-1.5 shadow-xl">
+                <button
+                  type="button"
+                  className="rounded-lg px-3 py-2 text-left text-sm hover:bg-page"
+                  onClick={() => setTab('company')}
+                >
+                  Company details
+                </button>
+                <button
+                  type="button"
+                  className="rounded-lg px-3 py-2 text-left text-sm hover:bg-page"
+                  onClick={() => setTab('activity')}
+                >
+                  Activity history
+                </button>
+              </div>
+            </details>
+          </div>
+        )}
+      </div>
       <Notice error={resource.error} />
       {resource.pending && <Notice>Loading client profile…</Notice>}
       {location.state?.setupFailures?.length > 0 && (
@@ -1003,7 +1174,7 @@ export function ClientProfile({ user }) {
       )}
       {client && (
         <>
-          <section className="mb-4 grid gap-4 rounded-2xl bg-plum p-5 text-white shadow-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+          <section className="mb-4 grid gap-4 rounded-2xl bg-plum p-4 text-white shadow-sm sm:p-5 lg:grid-cols-[minmax(0,1.3fr)_auto_minmax(220px,.7fr)] lg:items-center">
             <div className="flex min-w-0 items-center gap-4">
               {client.logoUrl ? (
                 <img
@@ -1021,16 +1192,26 @@ export function ClientProfile({ user }) {
                 </span>
               )}
               <div className="min-w-0">
-                <h1 className="m-0 truncate font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                <h2 className="m-0 truncate font-display text-2xl font-semibold tracking-tight sm:text-3xl">
                   {client.name}
-                </h1>
+                </h2>
+                {client.legalName && (
+                  <p className="mb-0 mt-1 truncate text-sm text-white/80">
+                    {client.legalName}
+                  </p>
+                )}
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-white/80">
-                  <span>{client.clientRef}</span>
+                  <span className="rounded-full border border-white/20 px-2 py-1">
+                    REF: {client.clientRef}
+                  </span>
                   {client.industry && <span>· {client.industry}</span>}
                   {client.startDate && <span>· Since {client.startDate}</span>}
                 </div>
               </div>
             </div>
+            {!archived && (
+              <ClientHealthCard client={client} user={user} compact />
+            )}
             <div className="flex flex-wrap items-center gap-2 lg:justify-end">
               <Badge
                 tone={
@@ -1055,52 +1236,83 @@ export function ClientProfile({ user }) {
                 {humanize(client.priority || 'standard')} priority
               </Badge>
               {client.accountOwnerName && (
-                <span className="rounded-lg border border-white/20 px-3 py-1.5 text-sm">
-                  Owner · {client.accountOwnerName}
+                <span className="flex items-center gap-2 rounded-lg border border-white/20 px-2.5 py-1.5 text-sm">
+                  <InitialsAvatar name={client.accountOwnerName} size="xs" />
+                  <span>
+                    <small className="block text-[10px] text-white/70">
+                      Account owner
+                    </small>
+                    <span>{client.accountOwnerName}</span>
+                  </span>
                 </span>
               )}
             </div>
           </section>
-          {!archived && <ClientHealthCard client={client} user={user} />}
           <Tabs
-            label="Client profile sections"
-            tabs={tabs.map((value) => ({ value, label: sections[value] }))}
-            value={tab}
-            onChange={(value) =>
-              setParams({
-                ...(value !== 'overview' && { tab: value }),
-                ...(archived && { archived: 'true' }),
-              })
-            }
+            label="Client workspace sections"
+            tabs={availableGroups.map((value) => ({
+              value,
+              label: profileGroups[value].label,
+            }))}
+            value={groupKey}
+            onChange={(value) => setTab(profileGroups[value].tabs[0])}
           />
-          {tab === 'overview' && (
-            <>
-              {!archived && <ClientOverviewMetrics client={client} />}
-              <Overview
-                key={client.id}
-                client={client}
-                user={user}
-                refresh={refresh}
-                archived={archived}
-                afterArchive={() =>
-                  setParams({ archived: 'true' }, { replace: true })
-                }
-                afterRestore={() =>
-                  setParams({ tab: 'overview' }, { replace: true })
-                }
+          {activeGroup.tabs.length > 1 && (
+            <div className="mb-4">
+              <Tabs
+                label={activeGroup.label + ' sections'}
+                tabs={activeGroup.tabs.map((value) => ({
+                  value,
+                  label: sections[value],
+                }))}
+                value={tab}
+                onChange={setTab}
               />
-            </>
+            </div>
+          )}
+          {tab === 'overview' && (
+            <>{!archived && <ClientOverviewMetrics client={client} />}</>
+          )}
+          {tab === 'company' && (
+            <Overview
+              key={client.id}
+              client={client}
+              user={user}
+              refresh={refresh}
+              archived={archived}
+              afterArchive={() =>
+                setParams({ archived: 'true' }, { replace: true })
+              }
+              afterRestore={() =>
+                setParams({ tab: 'overview' }, { replace: true })
+              }
+            />
+          )}
+          {tab === 'actionCenter' && (
+            <div className="grid gap-2">
+              <h2 className="mb-0 font-display text-lg font-semibold">
+                Attention items
+              </h2>
+              <p className="mb-2 mt-0 text-sm text-text-secondary">
+                Outstanding work and follow-ups visible within your permissions
+                for this client.
+              </p>
+              <ClientOverviewMetrics client={client} attentionOnly />
+            </div>
           )}
           {['services', 'projects'].includes(tab) && (
             <LinkedRecords module={tab} client={client} user={user} />
           )}
           {tab === 'team' && (
-            <AssignmentRoster
-              key={client.id}
-              path={'/clients/' + client.id + '/team'}
-              scope="client"
-              editable={can(user, 'clients', 'edit')}
-            />
+            <div className="grid gap-4">
+              <AssignmentRoster
+                key={client.id}
+                path={'/clients/' + client.id + '/team'}
+                scope="client"
+                editable={can(user, 'clients', 'edit')}
+              />
+              {!archived && <ClientOwners client={client} user={user} />}
+            </div>
           )}
           {tab === 'onboarding' && (
             <ClientOnboarding client={client} user={user} />
@@ -1146,6 +1358,32 @@ export function ClientProfile({ user }) {
               user={user}
               archived={archived}
             />
+          )}
+          {editing && (
+            <Modal
+              title="Edit client profile"
+              open
+              onClose={() => setEditing(false)}
+              width="max-w-5xl"
+            >
+              <ClientEditor
+                key={client.id}
+                record={client}
+                allowNotes={can(user, 'clients', 'view_internal_notes')}
+                action={editAction}
+                save={(fields) =>
+                  editAction.run(
+                    () => api.patch('/clients/' + client.id, fields),
+                    'Client profile updated.',
+                    () => {
+                      setEditing(false);
+                      refresh();
+                    },
+                  )
+                }
+                cancel={() => setEditing(false)}
+              />
+            </Modal>
           )}
         </>
       )}
