@@ -116,8 +116,20 @@ export function event(db, request, module, action, record) {
 
 export async function insertRecord(db, request, module, collection, fields) {
   const now = new Date();
+  let code;
+  if (collection === 'tasks') {
+    const sequence = await db
+      .collection('sequences')
+      .findOneAndUpdate(
+        { _id: 'taskCode' },
+        { $inc: { value: 1 } },
+        { upsert: true, returnDocument: 'after' },
+      );
+    code = `TSK-${String(sequence.value).padStart(4, '0')}`;
+  }
   const record = {
     ...fields,
+    ...(code && { code }),
     createdBy: request.auth.user._id,
     createdAt: now,
     updatedAt: now,

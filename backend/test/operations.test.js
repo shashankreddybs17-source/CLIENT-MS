@@ -339,6 +339,7 @@ it('connects service plans, private evidence, two-stage approvals, scoped report
   const hiddenReview = await create(admin, 'approvals', {
     ...otherScope,
     name: 'Unassigned review',
+    reviewerIds: [adminId],
   });
   await staff.get('/api/approvals/' + hiddenReview.id).expect(403);
   expect(
@@ -1452,6 +1453,81 @@ it('enforces task permissions and assignment scope, and reports overdue tasks', 
     .expect(({ body }) =>
       expect(body.map(({ id }) => id)).toContain(subtask.id),
     );
+});
+
+it('creates project tasks with scheduling metadata while keeping notes permission-scoped', async () => {
+  const start = new Date(Date.now() + 86400000);
+  const due = new Date(start.getTime() + 2 * 86400000);
+  const response = await write(admin.post('/api/tasks'))
+    .send({
+      ...scope,
+      name: 'Project task with full details',
+      startsAt: start.toISOString(),
+      dueAt: due.toISOString(),
+      estimateMinutes: 90,
+      collaborators: [staffId],
+      tags: ['launch', 'review'],
+      internalNotes: 'Keep this internal.',
+    })
+    .expect(201);
+  expect(response.body).toMatchObject({
+    startsAt: start.toISOString(),
+    estimateMinutes: 90,
+    collaborators: [staffId],
+    tags: ['launch', 'review'],
+    internalNotes: 'Keep this internal.',
+  });
+
+  const role = await db.collection('roles').findOne({ nameKey: 'operator' });
+  const permissions = role.permissions.tasks;
+  try {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: role._id },
+        { $pull: { 'permissions.tasks': 'view_internal_notes' } },
+      );
+    const visible = await staff
+      .get('/api/tasks/' + response.body.id)
+      .expect(200);
+    expect(visible.body.internalNotes).toBeUndefined();
+    await write(
+      staff
+        .patch('/api/tasks/' + response.body.id)
+        .send({ internalNotes: 'Unauthorized change.' }),
+    ).expect(403);
+    expect(
+      await db.collection('auditLogs').countDocuments({
+        module: 'tasks',
+        actorId: new ObjectId(staffId),
+        action: 'view_internal_notes',
+        outcome: 'denied',
+      }),
+    ).toBeGreaterThan(0);
+  } finally {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: role._id },
+        { $set: { 'permissions.tasks': permissions } },
+      );
+  }
+
+  await write(admin.post('/api/tasks'))
+    .send({
+      ...scope,
+      name: 'Invalid task dates',
+      startsAt: due.toISOString(),
+      dueAt: start.toISOString(),
+    })
+    .expect(400);
+  await write(admin.post('/api/tasks'))
+    .send({
+      ...scope,
+      name: 'Duplicate collaborators',
+      collaborators: [staffId, staffId],
+    })
+    .expect(400);
 });
 
 it('claims MongoDB scheduled jobs atomically and stops after bounded retries', async () => {
@@ -2683,14 +2759,32 @@ it('creates work versions, verifies tampering, voids with a reason and publishes
     serviceId: service.id,
     serviceDeliverableId: deliverableId,
     category: 'seo',
+    hours: 3.5,
     performedAt: new Date(Date.now() - 60_000).toISOString(),
   });
+  expect(entry.hours).toBe(3.5);
+  await write(admin.post('/api/work'))
+    .send({
+      ...scope,
+      name: 'Invalid hours entry',
+      serviceId: service.id,
+      serviceDeliverableId: deliverableId,
+      category: 'seo',
+      hours: 1001,
+      performedAt: new Date().toISOString(),
+    })
+    .expect(400);
   await write(admin.patch('/api/work/' + entry.id))
     .send({ units: 2 })
     .expect(400);
   await write(admin.patch('/api/work/' + entry.id))
-    .send({ units: 2, changeReason: 'Corrected quantity.' })
-    .expect(200);
+    .send({ units: 2, hours: 4.25, changeReason: 'Corrected quantity.' })
+    .expect(200)
+    .expect(({ body }) => expect(body.hours).toBe(4.25));
+  const latestWorkVersion = await db
+    .collection('workVersions')
+    .findOne({ workId: new ObjectId(entry.id), version: 2 });
+  expect(latestWorkVersion.after.hours).toBe(4.25);
   const duplicateUrl = 'https://example.test/evidence/reused';
   await create(admin, 'work', {
     ...scope,
@@ -2872,6 +2966,15 @@ it('paginates task and work feeds on the server beyond the former record cap', a
   await db.collection('work').insertMany(workRows);
   await db.collection('serviceScheduleSlots').insertMany(slotRows);
   try {
+    const sortedTasks = await admin
+      .get('/api/tasks?page=1&pageSize=3&search=pagination-task-&sort=name_asc')
+      .expect(200);
+    expect(sortedTasks.body.items.map(({ name }) => name)).toEqual([
+      'pagination-task-0',
+      'pagination-task-1',
+      'pagination-task-10',
+    ]);
+    await admin.get('/api/tasks?page=1&pageSize=3&sort=unknown').expect(400);
     for (const [agent, path, count] of [
       [admin, '/api/tasks', 255],
       [staff, '/api/tasks', 255],
@@ -2995,4 +3098,422 @@ it('keeps task discussion and follow actions scoped, private, and auditable', as
         { $addToSet: { 'permissions.tasks': 'comment' } },
       );
   }
+});
+
+it('returns true task overview counts beyond pagination with assignment scope and sequential task codes', async () => {
+  const beforeAdmin = await write(admin.get('/api/tasks/overview')).expect(200);
+  const beforeStaff = await write(staff.get('/api/tasks/overview')).expect(200);
+  const names = Array.from(
+    { length: 12 },
+    (_, index) => `overview-count-${index}`,
+  );
+  const created = await Promise.all(
+    names.map((name, index) =>
+      create(admin, 'tasks', {
+        ...scope,
+        name,
+        status: 'todo',
+        priority: 'normal',
+        ...(index === 0 && { assigneeId: staffId }),
+      }),
+    ),
+  );
+  expect(created.every(({ code }) => /^TSK-\d{4,}$/.test(code))).toBe(true);
+  expect(new Set(created.map(({ code }) => code)).size).toBe(created.length);
+
+  const privateClient = await create(admin, 'clients', {
+    name: 'Unassigned task overview client',
+    contactName: 'Owner',
+  });
+  const privateProject = await create(admin, 'projects', {
+    name: 'Unassigned task overview project',
+    clientId: privateClient.id,
+  });
+  await create(admin, 'tasks', {
+    clientId: privateClient.id,
+    projectId: privateProject.id,
+    name: 'overview-private-task',
+    status: 'todo',
+  });
+
+  const afterAdmin = await write(admin.get('/api/tasks/overview')).expect(200);
+  const afterStaff = await write(staff.get('/api/tasks/overview')).expect(200);
+  expect(
+    afterAdmin.body.counts.totalOpen - beforeAdmin.body.counts.totalOpen,
+  ).toBe(13);
+  expect(
+    afterStaff.body.counts.totalOpen - beforeStaff.body.counts.totalOpen,
+  ).toBe(12);
+  expect(
+    afterStaff.body.counts.assignedToMe - beforeStaff.body.counts.assignedToMe,
+  ).toBe(1);
+  expect(afterAdmin.body.tabs.created - beforeAdmin.body.tabs.created).toBe(13);
+  expect(afterStaff.body.tabs.mine - beforeStaff.body.tabs.mine).toBe(1);
+
+  const role = await db
+    .collection('users')
+    .findOne({ _id: new ObjectId(staffId) }, { projection: { roleId: 1 } });
+  try {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: role.roleId },
+        { $pull: { 'permissions.tasks': 'view' } },
+      );
+    await write(staff.get('/api/tasks/overview')).expect(403);
+    expect(
+      await db.collection('auditLogs').findOne({
+        module: 'tasks',
+        action: 'view',
+        outcome: 'denied',
+        actorId: new ObjectId(staffId),
+      }),
+    ).toBeTruthy();
+  } finally {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: role.roleId },
+        { $addToSet: { 'permissions.tasks': 'view' } },
+      );
+    await db.collection('tasks').deleteMany({ name: /^overview-/ });
+  }
+});
+
+it('returns scoped Work Tracker dashboard totals and six month delivery data', async () => {
+  const baselineAdmin = await write(
+    admin.get('/api/work-tracker/overview'),
+  ).expect(200);
+  const baselineStaff = await write(
+    staff.get('/api/work-tracker/overview'),
+  ).expect(200);
+  const now = new Date();
+  const periodStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+  );
+  const periodEnd = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+  );
+  const periodKey = periodStart.toISOString().slice(0, 10);
+  const serviceId = new ObjectId();
+  const deliverableId = new ObjectId();
+  const privateClient = await create(admin, 'clients', {
+    name: 'Unassigned Work Tracker client',
+    contactName: 'Owner',
+  });
+  const privateScope = {
+    clientId: new ObjectId(privateClient.id),
+    projectId: null,
+  };
+  const privateService = new ObjectId();
+  const privateDeliverable = new ObjectId();
+  const createdAt = new Date();
+  await db.collection('serviceSchedulePeriods').insertMany([
+    {
+      serviceId,
+      deliverableId,
+      periodKey,
+      periodStart,
+      periodEnd,
+      target: 6,
+      clientId: new ObjectId(scope.clientId),
+      projectId: new ObjectId(scope.projectId),
+      archivedAt: null,
+    },
+    {
+      serviceId: privateService,
+      deliverableId: privateDeliverable,
+      periodKey,
+      periodStart,
+      periodEnd,
+      target: 90,
+      ...privateScope,
+      archivedAt: null,
+    },
+  ]);
+  await db.collection('serviceScheduleSlots').insertMany([
+    ...[
+      { status: 'completed', dueAt: new Date(now.getTime() - 2 * 86_400_000) },
+      { status: 'pending', dueAt: new Date(now.getTime() - 86_400_000) },
+      { status: 'pending', dueAt: new Date(now.getTime() + 86_400_000) },
+    ].map((item, index) => ({
+      _id: new ObjectId(),
+      scheduleKey: `work-overview-${createdAt.getTime()}-${index}`,
+      serviceId,
+      deliverableId,
+      periodKey,
+      ...item,
+      clientId: new ObjectId(scope.clientId),
+      projectId: new ObjectId(scope.projectId),
+      archivedAt: null,
+    })),
+    {
+      _id: new ObjectId(),
+      scheduleKey: `work-overview-private-${createdAt.getTime()}`,
+      serviceId: privateService,
+      deliverableId: privateDeliverable,
+      periodKey,
+      status: 'pending',
+      dueAt: new Date(now.getTime() - 86_400_000),
+      ...privateScope,
+      archivedAt: null,
+    },
+  ]);
+  await db.collection('work').insertOne({
+    _id: new ObjectId(),
+    name: `work-overview-entry-${createdAt.getTime()}`,
+    serviceId,
+    serviceDeliverableId: deliverableId,
+    servicePeriodKey: periodKey,
+    category: 'seo',
+    performedAt: now,
+    units: 2,
+    status: 'delivered',
+    extraWork: true,
+    ...{
+      clientId: new ObjectId(scope.clientId),
+      projectId: new ObjectId(scope.projectId),
+    },
+    archivedAt: null,
+  });
+  try {
+    const currentAdmin = await write(
+      admin.get('/api/work-tracker/overview'),
+    ).expect(200);
+    const currentStaff = await write(
+      staff.get('/api/work-tracker/overview'),
+    ).expect(200);
+    expect(
+      currentAdmin.body.counts.scheduled - baselineAdmin.body.counts.scheduled,
+    ).toBe(4);
+    expect(
+      currentAdmin.body.counts.completed - baselineAdmin.body.counts.completed,
+    ).toBe(1);
+    expect(
+      currentAdmin.body.counts.pending - baselineAdmin.body.counts.pending,
+    ).toBe(3);
+    expect(
+      currentAdmin.body.counts.overdue - baselineAdmin.body.counts.overdue,
+    ).toBe(2);
+    expect(
+      currentAdmin.body.counts.workEntries -
+        baselineAdmin.body.counts.workEntries,
+    ).toBe(1);
+    expect(
+      currentAdmin.body.counts.extraWork - baselineAdmin.body.counts.extraWork,
+    ).toBe(1);
+    expect(
+      currentStaff.body.counts.scheduled - baselineStaff.body.counts.scheduled,
+    ).toBe(3);
+    expect(
+      currentStaff.body.counts.overdue - baselineStaff.body.counts.overdue,
+    ).toBe(1);
+    expect(currentAdmin.body.deliveryPerformance).toHaveLength(6);
+    expect(
+      currentAdmin.body.deliveryPerformance.at(-1).planned,
+    ).toBeGreaterThanOrEqual(6);
+    expect(
+      currentAdmin.body.deliveryPerformance.at(-1).completed,
+    ).toBeGreaterThanOrEqual(2);
+
+    const role = await db
+      .collection('users')
+      .findOne({ _id: new ObjectId(staffId) }, { projection: { roleId: 1 } });
+    try {
+      await db
+        .collection('roles')
+        .updateOne(
+          { _id: role.roleId },
+          { $pull: { 'permissions.work': 'view' } },
+        );
+      await write(staff.get('/api/work-tracker/overview')).expect(403);
+      expect(
+        await db.collection('auditLogs').findOne({
+          module: 'work',
+          action: 'view',
+          outcome: 'denied',
+          actorId: new ObjectId(staffId),
+        }),
+      ).toBeTruthy();
+    } finally {
+      await db
+        .collection('roles')
+        .updateOne(
+          { _id: role.roleId },
+          { $addToSet: { 'permissions.work': 'view' } },
+        );
+    }
+  } finally {
+    await db
+      .collection('serviceSchedulePeriods')
+      .deleteMany({ serviceId: { $in: [serviceId, privateService] } });
+    await db
+      .collection('serviceScheduleSlots')
+      .deleteMany({ scheduleKey: { $regex: /^work-overview-/ } });
+    await db.collection('work').deleteMany({
+      name: new RegExp(`^work-overview-entry-${createdAt.getTime()}$`),
+    });
+  }
+});
+
+it('paginates approvals, returns scoped counts, and enforces ordered reviewers', async () => {
+  const first = await create(admin, 'approvals', {
+    ...scope,
+    name: 'Enterprise approval queue sample',
+    description: 'Reviewer sequence coverage',
+    reviewerIds: [staffId, adminId],
+    reviewMode: 'sequential',
+    priority: 'high',
+    dueAt: new Date(Date.now() + 86400000).toISOString(),
+    checklist: [{ label: 'Confirm deliverable quality', complete: false }],
+  });
+  await create(admin, 'approvals', {
+    ...otherScope,
+    name: 'Hidden approval queue sample',
+    description: 'Scope exclusion coverage',
+    reviewerIds: [adminId],
+  });
+  await admin
+    .get('/api/approvals?page=1&pageSize=1&search=Enterprise%20approval')
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.total).toBe(1);
+      expect(body.items).toHaveLength(1);
+      expect(body.items[0].id).toBe(first.id);
+    });
+  await staff
+    .get('/api/approvals?clientId=' + scope.clientId + '&page=1&pageSize=50')
+    .expect(200)
+    .expect(({ body }) => {
+      expect(
+        body.items.some((item) => item.name === 'Hidden approval queue sample'),
+      ).toBe(false);
+    });
+  await staff
+    .get('/api/approvals/overview?clientId=' + scope.clientId)
+    .expect(200)
+    .expect(({ body }) => expect(body.pending).toBeGreaterThanOrEqual(1));
+  await write(admin.post('/api/approvals/' + first.id + '/decisions'))
+    .send({ decision: 'approve_internal', note: '' })
+    .expect(409);
+  await write(staff.post('/api/approvals/' + first.id + '/decisions'))
+    .send({ decision: 'approve_internal', note: '' })
+    .expect(409);
+  await write(staff.patch('/api/approvals/' + first.id + '/checklist'))
+    .send({ items: [{ index: 0, complete: true }] })
+    .expect(200);
+  await write(staff.post('/api/approvals/' + first.id + '/decisions'))
+    .send({ decision: 'approve_internal', note: '' })
+    .expect(200)
+    .expect(({ body }) => expect(body.stage).toBe('pending_internal'));
+  await write(staff.post('/api/approvals/' + first.id + '/decisions'))
+    .send({ decision: 'approve_internal', note: '' })
+    .expect(409);
+  await write(admin.post('/api/approvals/' + first.id + '/decisions'))
+    .send({ decision: 'approve_internal', note: '' })
+    .expect(200)
+    .expect(({ body }) => expect(body.stage).toBe('approved'));
+});
+
+it('searches and paginates document metadata and hides internal notes without permission', async () => {
+  const created = await write(admin.post('/api/documents'))
+    .attach('file', Buffer.from('formal agreement text'), 'agreement.txt')
+    .field(
+      'metadata',
+      JSON.stringify({
+        ...scope,
+        name: 'Enterprise agreement for metadata test',
+        description: 'Formal agreement record',
+        category: 'agreement',
+        status: 'approved',
+        effectiveDate: '2026-12-01',
+        expiryDate: '2026-12-20',
+        reviewDate: '2026-12-10',
+        internalNotes: 'Restricted note for authorized staff.',
+      }),
+    )
+    .expect(201);
+  await admin
+    .get(
+      '/api/documents?page=1&pageSize=1&search=Enterprise%20agreement%20for%20metadata',
+    )
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.total).toBe(1);
+      expect(body.items[0]).toMatchObject({
+        status: 'approved',
+        expiryDate: '2026-12-20',
+      });
+    });
+  await admin
+    .get('/api/documents/overview?clientId=' + scope.clientId)
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.total).toBeGreaterThanOrEqual(1);
+      expect(body.byStatus.approved).toBeGreaterThanOrEqual(1);
+    });
+  const role = await db
+    .collection('users')
+    .findOne({ _id: new ObjectId(staffId) }, { projection: { roleId: 1 } });
+  const roleRecord = await db.collection('roles').findOne({ _id: role.roleId });
+  const permissions = roleRecord.permissions.documents;
+  try {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: role.roleId },
+        { $pull: { 'permissions.documents': 'view_internal_notes' } },
+      );
+    await staff
+      .get('/api/documents/' + created.body.id)
+      .expect(200)
+      .expect(({ body }) => expect(body).not.toHaveProperty('internalNotes'));
+  } finally {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: role.roleId },
+        { $set: { 'permissions.documents': permissions } },
+      );
+  }
+});
+
+it('returns real scoped operational analytics and validates the reporting window', async () => {
+  const analyticsUrl =
+    '/api/reports/analytics?from=2026-12-01&through=2026-12-31&clientId=' +
+    scope.clientId +
+    '&projectId=' +
+    scope.projectId;
+  await staff
+    .get(analyticsUrl)
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body).toMatchObject({
+        period: { from: '2026-12-01', through: '2026-12-31' },
+        clients: { total: expect.any(Number) },
+        projects: {
+          total: expect.any(Number),
+          byStatus: expect.objectContaining({ active: expect.any(Number) }),
+        },
+        tasks: {
+          total: expect.any(Number),
+          byStatus: expect.objectContaining({ done: expect.any(Number) }),
+        },
+        serviceDelivery: {
+          totals: expect.any(Object),
+          rows: expect.any(Array),
+        },
+        approvals: {
+          total: expect.any(Number),
+          byStatus: expect.any(Object),
+        },
+        teamWorkload: expect.any(Array),
+      });
+    });
+  await staff
+    .get(
+      '/api/reports/analytics?from=2025-01-01&through=2026-12-31&clientId=' +
+        scope.clientId,
+    )
+    .expect(400);
 });

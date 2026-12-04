@@ -156,6 +156,12 @@ async function validateRecord(
     invalid('The event end must follow its start.');
   if (record.assigneeId) await assignedUser(db, scope, record.assigneeId);
   if (record.ownerId) await assignedUser(db, scope, record.ownerId);
+  if (collection === 'tasks') {
+    if (record.startsAt && record.dueAt && record.startsAt > record.dueAt)
+      invalid('The task due date cannot be before its start date.');
+    for (const collaboratorId of record.collaborators ?? [])
+      await assignedUser(db, scope, collaboratorId);
+  }
   if (collection === 'requests' && prior && record.status !== prior.status) {
     const aliases = { open: 'new', in_review: 'review', declined: 'rejected' };
     const from = aliases[prior.status] ?? prior.status;
@@ -554,14 +560,18 @@ export function validateCalendarRecord(db, request, record, prior) {
   return validateRecord(db, request, 'calendar', record, prior);
 }
 
-function presentRecord(collection, record, now = new Date()) {
+function presentRecord(collection, record, now = new Date(), auth) {
   const result = publicRecord(record);
   if (collection === 'tasks') {
+    result.code =
+      record.code ?? `TSK-${String(record._id).slice(-6).toUpperCase()}`;
     result.overdue = Boolean(
       record.status !== 'done' && record.dueAt && record.dueAt < now,
     );
     result.waitingOnClient = record.waitingOnClient ?? null;
     result.waitingDays = waitingDays(record);
+    if (!grants(auth?.role, 'tasks', 'view_internal_notes'))
+      delete result.internalNotes;
   }
   return result;
 }
@@ -576,6 +586,9 @@ const sharingInput = z.strictObject({ shared: z.boolean() });
 const listInput = scopeFilters.extend({
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  sort: z
+    .enum(['updated_desc', 'due_asc', 'due_desc', 'name_asc'])
+    .default('updated_desc'),
   search: z.string().trim().max(120).default(''),
   status: z
     .enum([
@@ -592,7 +605,103 @@ const listInput = scopeFilters.extend({
   assigneeId: objectId.optional(),
   overdue: z.enum(['true', 'false']).optional(),
   serviceId: objectId.optional(),
+  dueFrom: z.iso
+    .datetime({ offset: true })
+    .transform((value) => new Date(value))
+    .optional(),
+  dueTo: z.iso
+    .datetime({ offset: true })
+    .transform((value) => new Date(value))
+    .optional(),
+  tab: z
+    .enum([
+      'all',
+      'mine',
+      'created',
+      'due_today',
+      'upcoming',
+      'overdue',
+      'recurring',
+      'completed',
+    ])
+    .optional(),
+  timeZone: z.string().trim().min(1).max(64).optional(),
 });
+
+function zonedDayStart(date, timeZone) {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const parts = Object.fromEntries(
+    formatter
+      .formatToParts(date)
+      .filter(({ type }) => type !== 'literal')
+      .map(({ type, value }) => [type, Number(value)]),
+  );
+  const target = Date.UTC(parts.year, parts.month - 1, parts.day);
+  let guess = target;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const local = Object.fromEntries(
+      formatter
+        .formatToParts(new Date(guess))
+        .filter(({ type }) => type !== 'literal')
+        .map(({ type, value }) => [type, Number(value)]),
+    );
+    guess += target - Date.UTC(local.year, local.month - 1, local.day);
+  }
+  return new Date(guess);
+}
+
+function addLocalDays(date, amount, timeZone) {
+  const local = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const parts = Object.fromEntries(
+    local
+      .filter(({ type }) => type !== 'literal')
+      .map(({ type, value }) => [type, Number(value)]),
+  );
+  const target = new Date(
+    Date.UTC(parts.year, parts.month - 1, parts.day + amount),
+  );
+  return zonedDayStart(target, timeZone);
+}
+
+function taskTabQuery(query, tab, userId, now, timeZone) {
+  if (!tab || tab === 'all') return query;
+  const result = { ...query };
+  const conditions = [...(result.$and ?? [])];
+  delete result.$and;
+  const finish = (...items) => ({ ...result, $and: [...conditions, ...items] });
+  if (tab === 'mine') return finish({ assigneeId: userId });
+  if (tab === 'created') return finish({ createdBy: userId });
+  if (tab === 'completed') return finish({ status: 'done' });
+  if (tab === 'recurring')
+    return finish({ recurrence: { $nin: [null, 'none'] } });
+  if (tab === 'overdue')
+    return finish({ status: { $ne: 'done' } }, { dueAt: { $lt: now } });
+  const zone = timeZone || 'UTC';
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+  } catch {
+    throw new HttpError(400, 'Choose a valid time zone.', 'INVALID_TIME_ZONE');
+  }
+  const start = zonedDayStart(now, zone);
+  const dayEnd = addLocalDays(start, 1, zone);
+  const weekEnd = addLocalDays(start, 7, zone);
+  if (tab === 'upcoming')
+    return finish({ status: { $ne: 'done' } }, { dueAt: { $gte: dayEnd } });
+  return finish(
+    { status: { $ne: 'done' } },
+    { dueAt: { $gte: start, $lt: tab === 'due_today' ? dayEnd : weekEnd } },
+  );
+}
 
 function escapedRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -600,36 +709,37 @@ function escapedRegex(value) {
 
 function pagedQuery(query, filters, collection) {
   const now = new Date();
+  const conditions = [...(query.$and ?? [])];
   if (filters.search)
-    query.$and = [
-      ...(query.$and ?? []),
-      {
-        $or: [
-          { name: { $regex: escapedRegex(filters.search), $options: 'i' } },
-          {
-            description: {
-              $regex: escapedRegex(filters.search),
-              $options: 'i',
-            },
+    conditions.push({
+      $or: [
+        { name: { $regex: escapedRegex(filters.search), $options: 'i' } },
+        {
+          description: {
+            $regex: escapedRegex(filters.search),
+            $options: 'i',
           },
-        ],
-      },
-    ];
-  if (filters.status && filters.overdue !== 'true')
-    query.status = filters.status;
+        },
+      ],
+    });
   if (collection === 'tasks') {
+    if (filters.status) query.status = filters.status;
     if (filters.priority) query.priority = filters.priority;
     if (filters.assigneeId) query.assigneeId = filters.assigneeId;
+    if (filters.dueFrom || filters.dueTo) {
+      conditions.push({
+        dueAt: {
+          ...(filters.dueFrom && { $gte: filters.dueFrom }),
+          ...(filters.dueTo && { $lt: filters.dueTo }),
+        },
+      });
+    }
     if (filters.overdue === 'true') {
-      query.dueAt = { $lt: now };
-      query.$and = [
-        ...(query.$and ?? []),
-        { status: { $ne: 'done' } },
-        ...(filters.status ? [{ status: filters.status }] : []),
-      ];
+      conditions.push({ status: { $ne: 'done' } }, { dueAt: { $lt: now } });
     }
   }
-  if (collection === 'work' && filters.serviceId)
+  if (conditions.length) query.$and = conditions;
+  if (['tasks', 'work'].includes(collection) && filters.serviceId)
     query.serviceId = filters.serviceId;
   return query;
 }
@@ -671,6 +781,134 @@ export function recordRoutes(db) {
   const tasks = db.collection('tasks');
   const checklistInput = z.strictObject({ text: requiredText.max(300) });
   const checklistState = z.strictObject({ done: z.boolean() });
+  router.get(
+    '/tasks/overview',
+    requirePermission(db, 'tasks', 'view'),
+    async (request, response) => {
+      const filters = read(
+        z.strictObject({
+          timeZone: z.string().trim().min(1).max(64).default('UTC'),
+        }),
+        request.query,
+      );
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: filters.timeZone });
+      } catch {
+        throw new HttpError(
+          400,
+          'Choose a valid time zone.',
+          'INVALID_TIME_ZONE',
+        );
+      }
+      const now = new Date();
+      const dayStart = zonedDayStart(now, filters.timeZone);
+      const dayEnd = addLocalDays(dayStart, 1, filters.timeZone);
+      const weekEnd = addLocalDays(dayStart, 7, filters.timeZone);
+      const base = await recordQuery(db, request.auth, 'tasks', 'view');
+      const open = { ...base, status: { $ne: 'done' } };
+      const [
+        totalOpen,
+        assignedToMe,
+        dueToday,
+        dueThisWeek,
+        overdue,
+        blocked,
+        completed,
+      ] = await Promise.all([
+        tasks.countDocuments(open),
+        tasks.countDocuments({ ...base, assigneeId: request.auth.user._id }),
+        tasks.countDocuments({
+          ...open,
+          dueAt: { $gte: dayStart, $lt: dayEnd },
+        }),
+        tasks.countDocuments({
+          ...open,
+          dueAt: { $gte: now, $lt: weekEnd },
+        }),
+        tasks.countDocuments({ ...open, dueAt: { $lt: now } }),
+        tasks.countDocuments({ ...base, status: 'blocked' }),
+        tasks.countDocuments({ ...base, status: 'done' }),
+      ]);
+
+      let awaitingReview = null;
+      if (
+        grants(request.auth.role, 'approvals', 'view') &&
+        grants(request.auth.role, 'work', 'view')
+      ) {
+        const workScope = await recordQuery(db, request.auth, 'work', 'view');
+        const reviewRows = await db
+          .collection('work')
+          .aggregate([
+            {
+              $match: {
+                ...workScope,
+                taskId: { $ne: null },
+                status: 'delivered',
+                archivedAt: null,
+              },
+            },
+            {
+              $lookup: {
+                from: 'approvals',
+                localField: '_id',
+                foreignField: 'workId',
+                as: 'reviews',
+              },
+            },
+            {
+              $match: {
+                reviews: {
+                  $elemMatch: {
+                    stage: { $in: ['pending_internal', 'pending_client'] },
+                    archivedAt: null,
+                  },
+                },
+              },
+            },
+            { $group: { _id: '$taskId' } },
+            { $count: 'total' },
+          ])
+          .toArray();
+        awaitingReview = reviewRows[0]?.total ?? 0;
+      }
+
+      const tabs = {};
+      for (const tab of [
+        'all',
+        'mine',
+        'created',
+        'due_today',
+        'upcoming',
+        'overdue',
+        'recurring',
+        'completed',
+      ]) {
+        const tabQuery = taskTabQuery(
+          base,
+          tab,
+          request.auth.user._id,
+          now,
+          filters.timeZone,
+        );
+        tabs[tab] = await tasks.countDocuments(tabQuery);
+      }
+      response.json({
+        counts: {
+          totalOpen,
+          assignedToMe,
+          dueToday,
+          dueThisWeek,
+          overdue,
+          blocked,
+          awaitingReview,
+          completed,
+        },
+        tabs,
+        timeZone: filters.timeZone,
+        asOf: now,
+      });
+    },
+  );
   router.get(
     '/work/schedule-slots',
     requirePermission(db, 'work', 'view'),
@@ -862,6 +1100,21 @@ export function recordRoutes(db) {
     const names = new Map(
       clients.map((client) => [String(client._id), client.name]),
     );
+    const missingParentIds = [
+      ...new Map(
+        projects
+          .filter((project) => !names.has(String(project.clientId)))
+          .map((project) => [String(project.clientId), project.clientId]),
+      ).values(),
+    ];
+    if (missingParentIds.length) {
+      const parents = await db
+        .collection('clients')
+        .find({ _id: { $in: missingParentIds }, ...active })
+        .project({ name: 1 })
+        .toArray();
+      parents.forEach((client) => names.set(String(client._id), client.name));
+    }
     for (const client of clients)
       scopes.push({
         clientId: client._id,
@@ -898,7 +1151,10 @@ export function recordRoutes(db) {
         )
         .sort({ name: 1 })
         .toArray();
-      if (module === 'work')
+      if (
+        ['work', 'tasks'].includes(module) &&
+        grants(role, 'services', 'view')
+      )
         services = await db
           .collection('services')
           .find(
@@ -955,19 +1211,49 @@ export function recordRoutes(db) {
         ['tasks', 'work'].includes(collection) &&
         Object.hasOwn(request.query, 'page');
       const filters = read(paginated ? listInput : scopeFilters, request.query);
+      if (collection === 'tasks' && filters.serviceId) {
+        if (!grants(request.auth.role, 'services', 'view'))
+          await deny(db, request, 'services', 'view', filters.serviceId);
+        const service = await db.collection('services').findOne(
+          await recordQuery(db, request.auth, 'services', 'view', {
+            _id: filters.serviceId,
+          }),
+          { projection: { _id: 1 } },
+        );
+        if (!service)
+          await deny(db, request, 'services', 'view', filters.serviceId);
+      }
       const baseQuery = await recordQuery(db, request.auth, module, 'view', {
         ...(filters.clientId && { clientId: filters.clientId }),
         ...(filters.projectId && { projectId: filters.projectId }),
       });
       let query = { ...baseQuery };
-      if (paginated) query = pagedQuery(query, filters, collection);
+      if (paginated) {
+        query = pagedQuery(query, filters, collection);
+        if (collection === 'tasks')
+          query = taskTabQuery(
+            query,
+            filters.tab,
+            request.auth.user._id,
+            new Date(),
+            filters.timeZone,
+          );
+      }
       if (paginated) {
         const total = await records.countDocuments(query);
-        const summaryQuery = pagedQuery(
+        let summaryQuery = pagedQuery(
           { ...baseQuery },
           { ...filters, status: undefined, overdue: undefined },
           collection,
         );
+        if (collection === 'tasks')
+          summaryQuery = taskTabQuery(
+            summaryQuery,
+            filters.tab,
+            request.auth.user._id,
+            new Date(),
+            filters.timeZone,
+          );
         const summaryRows = await records
           .aggregate([
             { $match: summaryQuery },
@@ -1006,9 +1292,19 @@ export function recordRoutes(db) {
                 delivered: summaryByStatus.delivered ?? 0,
                 void: summaryByStatus.void ?? 0,
               };
+        const taskSort = {
+          updated_desc: { updatedAt: -1, _id: -1 },
+          due_asc: { dueAt: 1, _id: 1 },
+          due_desc: { dueAt: -1, _id: -1 },
+          name_asc: { name: 1, _id: 1 },
+        };
         const items = await records
           .find(query)
-          .sort({ updatedAt: -1, _id: -1 })
+          .sort(
+            collection === 'tasks'
+              ? taskSort[filters.sort]
+              : { updatedAt: -1, _id: -1 },
+          )
           .skip((filters.page - 1) * filters.pageSize)
           .limit(filters.pageSize)
           .toArray();
@@ -1038,7 +1334,9 @@ export function recordRoutes(db) {
             .toArray();
         }
         response.json({
-          items: items.map((record) => presentRecord(collection, record)),
+          items: items.map((record) =>
+            presentRecord(collection, record, new Date(), request.auth),
+          ),
           page: filters.page,
           pageSize: filters.pageSize,
           total,
@@ -1051,7 +1349,11 @@ export function recordRoutes(db) {
       const rows = ['tasks', 'work'].includes(collection)
         ? await cursor.toArray()
         : await cursor.limit(250).toArray();
-      response.json(rows.map((record) => presentRecord(collection, record)));
+      response.json(
+        rows.map((record) =>
+          presentRecord(collection, record, new Date(), request.auth),
+        ),
+      );
     });
     router.get(path + '/:id', permit('view'), async (request, response) => {
       const record = await one(request, 'view');
@@ -1064,7 +1366,9 @@ export function recordRoutes(db) {
           );
         if (review) record.review = publicRecord(review);
       }
-      response.json(presentRecord(collection, record));
+      response.json(
+        presentRecord(collection, record, new Date(), request.auth),
+      );
     });
     if (collection === 'tasks')
       router.get(
@@ -1082,12 +1386,20 @@ export function recordRoutes(db) {
             .sort({ createdAt: 1 })
             .toArray();
           response.json(
-            children.map((child) => presentRecord(collection, child)),
+            children.map((child) =>
+              presentRecord(collection, child, new Date(), request.auth),
+            ),
           );
         },
       );
     router.post(path, permit('create'), async (request, response) => {
       const fields = read(create, request.body);
+      if (
+        collection === 'tasks' &&
+        Object.hasOwn(request.body, 'internalNotes') &&
+        !grants(request.auth.role, 'tasks', 'view_internal_notes')
+      )
+        await deny(db, request, 'tasks', 'view_internal_notes');
       if (collection === 'tasks' && fields.overrideDoneReason)
         throw new HttpError(
           400,
@@ -1160,11 +1472,25 @@ export function recordRoutes(db) {
         );
       }
       await announce(db, request, collection, module, record, 'create');
-      response.status(201).json(presentRecord(collection, record));
+      response
+        .status(201)
+        .json(presentRecord(collection, record, new Date(), request.auth));
     });
     router.patch(path + '/:id', permit('edit'), async (request, response) => {
       const record = await one(request, 'edit');
       const parsed = read(update, request.body);
+      if (
+        collection === 'tasks' &&
+        Object.hasOwn(request.body, 'internalNotes') &&
+        !grants(request.auth.role, 'tasks', 'view_internal_notes')
+      )
+        await deny(
+          db,
+          request,
+          'tasks',
+          'view_internal_notes',
+          request.params.id,
+        );
       const fields = Object.fromEntries(
         Object.keys(request.body).map((key) => [key, parsed[key]]),
       );
@@ -1288,7 +1614,7 @@ export function recordRoutes(db) {
           occurrenceAt: { $gte: new Date() },
         });
       await announce(db, request, collection, module, saved, 'edit');
-      response.json(presentRecord(collection, saved));
+      response.json(presentRecord(collection, saved, new Date(), request.auth));
     });
     if (module !== 'requests')
       router.delete(

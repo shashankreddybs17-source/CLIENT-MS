@@ -64,6 +64,13 @@ export async function initializeDatabase(db) {
       { key: { bootstrapKey: 1 }, unique: true, sparse: true },
     ]),
     db.collection('roles').createIndex({ nameKey: 1 }, { unique: true }),
+    db.collection('tasks').createIndex(
+      { code: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { code: { $type: 'string' } },
+      },
+    ),
     db.collection('clients').createIndexes([
       {
         key: { clientRef: 1 },
@@ -162,6 +169,18 @@ export async function initializeDatabase(db) {
         { key: { userId: 1 } },
       ]),
     db.collection('projects').createIndex({ clientId: 1 }),
+    db.collection('risks').createIndexes([
+      {
+        key: {
+          scopeType: 1,
+          scopeId: 1,
+          archivedAt: 1,
+          dueDate: 1,
+          createdAt: -1,
+        },
+      },
+      { key: { clientId: 1, projectId: 1, archivedAt: 1, updatedAt: -1 } },
+    ]),
     db.collection('projectTemplates').createIndexes([
       {
         key: { name: 1 },

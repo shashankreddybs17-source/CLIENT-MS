@@ -33,6 +33,14 @@ const businessBrief = z.strictObject({
   expectations: z.string().trim().max(4000).default(''),
   brandRequirements: z.string().trim().max(4000).default(''),
 });
+const businessBriefChanges = z.strictObject({
+  objectives: z.string().trim().max(4000).optional(),
+  targetAudience: z.string().trim().max(3000).optional(),
+  competitors: z.array(shortText).max(40).optional(),
+  targetLocations: z.array(shortText).max(40).optional(),
+  expectations: z.string().trim().max(4000).optional(),
+  brandRequirements: z.string().trim().max(4000).optional(),
+});
 const contacts = z
   .array(
     z.strictObject({
@@ -98,7 +106,10 @@ const fields = {
   description: description.unwrap(),
 };
 export const clientChanges = z
-  .strictObject(fields)
+  .strictObject({
+    ...fields,
+    businessBrief: businessBriefChanges.optional(),
+  })
   .partial()
   .refine(
     (value) => Object.keys(value).length > 0,

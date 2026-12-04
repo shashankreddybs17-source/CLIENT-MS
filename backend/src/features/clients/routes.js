@@ -9,7 +9,7 @@ import {
   scopedQuery,
 } from '../../security/authorization.js';
 import { grants } from '../../security/permissions.js';
-import { active, recordId } from '../operations/scope.js';
+import { active, recordId, recordQuery } from '../operations/scope.js';
 import {
   addAssignment,
   auditAssignment,
@@ -86,6 +86,11 @@ const duplicateCheckInput = z.strictObject({
     .default([]),
 });
 const lifecyclePreviewInput = z.strictObject({ status: z.enum(states) });
+const analyticsInput = z.strictObject({
+  range: z.enum(['3m', '6m', '12m']).default('6m'),
+  status: z.enum(['all', ...states]).default('all'),
+  ownerId: objectId.optional(),
+});
 const communicationInput = z.strictObject({
   channel: z.enum(['call', 'email', 'whatsapp', 'meeting', 'other']),
   direction: z.enum(['inbound', 'outbound', 'internal']),
@@ -652,26 +657,75 @@ export function clientRoutes(db) {
       rows = rows.slice((page - 1) * pageSize, page * pageSize);
       const details = await Promise.all(
         rows.map(async (record) => {
-          const [serviceCount, projectCount, lastActivity] = await Promise.all([
-            db
-              .collection('services')
-              .countDocuments({ clientId: record._id, archivedAt: null }),
-            db
-              .collection('projects')
-              .countDocuments({ clientId: record._id, archivedAt: null }),
+          const canViewServices = grants(request.auth.role, 'services', 'view');
+          const canViewProjects = grants(request.auth.role, 'projects', 'view');
+          const canViewCommunications = grants(
+            request.auth.role,
+            module,
+            'communications.view',
+          );
+          const [
+            serviceCount,
+            serviceNames,
+            projectCount,
+            lastActivity,
+            followUp,
+          ] = await Promise.all([
+            canViewServices
+              ? db
+                  .collection('services')
+                  .countDocuments({ clientId: record._id, archivedAt: null })
+              : Promise.resolve(undefined),
+            canViewServices
+              ? db
+                  .collection('services')
+                  .find(
+                    { clientId: record._id, archivedAt: null },
+                    { projection: { name: 1 } },
+                  )
+                  .sort({ name: 1 })
+                  .limit(2)
+                  .toArray()
+              : Promise.resolve(undefined),
+            canViewProjects
+              ? db
+                  .collection('projects')
+                  .countDocuments({ clientId: record._id, archivedAt: null })
+              : Promise.resolve(undefined),
             db
               .collection('auditLogs')
               .findOne(
                 { clientId: record._id },
                 { sort: { createdAt: -1 }, projection: { createdAt: 1 } },
               ),
+            canViewCommunications
+              ? db.collection('auditLogs').findOne(
+                  {
+                    clientId: record._id,
+                    module,
+                    action: 'communication_log',
+                    outcome: 'success',
+                    'details.followUpAt': { $type: 'string', $ne: '' },
+                  },
+                  {
+                    sort: { 'details.followUpAt': 1 },
+                    projection: { 'details.followUpAt': 1 },
+                  },
+                )
+              : Promise.resolve(null),
           ]);
           return [
             String(record._id),
             {
               serviceCount,
+              ...(serviceNames && {
+                serviceNames: serviceNames.map(({ name }) => name),
+              }),
               projectCount,
               lastActivityAt: lastActivity?.createdAt ?? null,
+              ...(followUp?.details?.followUpAt && {
+                nextFollowUpAt: followUp.details.followUpAt,
+              }),
             },
           ];
         }),
@@ -711,26 +765,42 @@ export function clientRoutes(db) {
     permit('view'),
     async (request, response) => {
       const scope = await filter(request, 'view', active);
-      const [total, activeCount, paused, unassigned, clientIds] =
-        await Promise.all([
-          clients.countDocuments(scope),
-          clients.countDocuments({
-            $and: [scope, { status: { $in: ['active', null] } }],
-          }),
-          clients.countDocuments({ $and: [scope, { status: 'paused' }] }),
-          clients.countDocuments({
-            $and: [
-              scope,
-              {
-                $or: [
-                  { accountOwnerId: null },
-                  { accountOwnerId: { $exists: false } },
-                ],
-              },
-            ],
-          }),
-          clients.distinct('_id', scope),
-        ]);
+      const archivedScope = await filter(request, 'view', {
+        archivedAt: { $ne: null },
+      });
+      const mineScope = await filter(request, 'view', {
+        ...active,
+        accountOwnerId: request.auth.user._id,
+      });
+      const [
+        total,
+        activeCount,
+        paused,
+        unassigned,
+        clientIds,
+        archived,
+        myClients,
+      ] = await Promise.all([
+        clients.countDocuments(scope),
+        clients.countDocuments({
+          $and: [scope, { status: { $in: ['active', null] } }],
+        }),
+        clients.countDocuments({ $and: [scope, { status: 'paused' }] }),
+        clients.countDocuments({
+          $and: [
+            scope,
+            {
+              $or: [
+                { accountOwnerId: null },
+                { accountOwnerId: { $exists: false } },
+              ],
+            },
+          ],
+        }),
+        clients.distinct('_id', scope),
+        clients.countDocuments(archivedScope),
+        clients.countDocuments(mineScope),
+      ]);
       const onboardingIds = clientIds.length
         ? await db.collection('clientOnboardingItems').distinct('clientId', {
             clientId: { $in: clientIds },
@@ -772,12 +842,375 @@ export function clientRoutes(db) {
         total,
         active: activeCount,
         onboarding: onboardingIds.length,
+        myClients,
+        archived,
         atRisk,
         paused,
         upcomingRenewals,
         unassigned,
         requiringAttention: attention,
         scope: request.auth.user.userType === 'admin' ? 'all' : 'assigned',
+      });
+    },
+  );
+
+  router.get(
+    '/clients/analytics',
+    permit('view'),
+    async (request, response) => {
+      const { range, status, ownerId } = read(analyticsInput, request.query);
+      const months = Number(range.slice(0, -1));
+      const now = new Date();
+      const rangeStart = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months + 1, 1),
+      );
+      const from = rangeStart.toISOString().slice(0, 10);
+      const through = now.toISOString().slice(0, 10);
+      const clientScope = await filter(request, 'view', {
+        ...active,
+        ...(status !== 'all' && { status }),
+        ...(ownerId && { accountOwnerId: objectId.parse(ownerId) }),
+      });
+      const visibleClients = await clients
+        .find(clientScope, {
+          projection: { _id: 1, name: 1, status: 1, createdAt: 1 },
+        })
+        .sort({ createdAt: -1 })
+        .toArray();
+      const clientIds = visibleClients.map(({ _id }) => _id);
+      const clientNames = new Map(
+        visibleClients.map((client) => [String(client._id), client.name]),
+      );
+      const canViewHealth = grants(request.auth.role, module, 'health.view');
+      const canViewServices = grants(request.auth.role, 'services', 'view');
+      const canViewWork = grants(request.auth.role, 'work', 'view');
+      const canViewRequests = grants(request.auth.role, 'requests', 'view');
+      const canViewCommunications = grants(
+        request.auth.role,
+        module,
+        'communications.view',
+      );
+      const canViewContracts = grants(
+        request.auth.role,
+        module,
+        'contracts.view',
+      );
+      const projectIds =
+        clientIds.length && grants(request.auth.role, 'projects', 'view')
+          ? await db.collection('projects').distinct(
+              '_id',
+              await recordQuery(db, request.auth, 'projects', 'view', {
+                clientId: { $in: clientIds },
+              }),
+            )
+          : [];
+
+      const healthDistribution = canViewHealth
+        ? { green: 0, amber: 0, red: 0, total: 0 }
+        : null;
+      const atRisk = [];
+      if (canViewHealth && visibleClients.length) {
+        for (const client of visibleClients) {
+          const score = await scoreForClient(db, client, now);
+          healthDistribution[score.status] += 1;
+          healthDistribution.total += 1;
+          if (score.status !== 'green')
+            atRisk.push({
+              clientId: String(client._id),
+              clientName: client.name,
+              score: score.score,
+              status: score.status,
+            });
+        }
+        atRisk.sort((a, b) => a.score - b.score);
+      }
+
+      let servicePerformance = null;
+      if (canViewServices && canViewWork && clientIds.length) {
+        const scopeAlternatives = [
+          { clientId: { $in: clientIds } },
+          ...(projectIds.length ? [{ projectId: { $in: projectIds } }] : []),
+        ];
+        const [services, work] = await Promise.all([
+          db
+            .collection('services')
+            .find(
+              await recordQuery(db, request.auth, 'services', 'view', {
+                $or: scopeAlternatives,
+              }),
+              { projection: { _id: 1, name: 1 } },
+            )
+            .toArray(),
+          db
+            .collection('work')
+            .find(
+              await recordQuery(db, request.auth, 'work', 'view', {
+                $or: scopeAlternatives,
+                performedAt: { $gte: rangeStart, $lte: now },
+              }),
+              { projection: { serviceId: 1, units: 1 } },
+            )
+            .toArray(),
+        ]);
+        const totals = new Map(
+          services.map((service) => [String(service._id), 0]),
+        );
+        for (const entry of work) {
+          const key = String(entry.serviceId ?? '');
+          if (totals.has(key))
+            totals.set(key, totals.get(key) + (entry.units ?? 0));
+        }
+        servicePerformance = services
+          .map((service) => ({
+            serviceId: String(service._id),
+            name: service.name,
+            loggedUnits: totals.get(String(service._id)) ?? 0,
+          }))
+          .sort(
+            (a, b) =>
+              b.loggedUnits - a.loggedUnits || a.name.localeCompare(b.name),
+          )
+          .slice(0, 8);
+      }
+
+      let pendingRequests = null;
+      if (canViewRequests && clientIds.length) {
+        const requestScope = await recordQuery(
+          db,
+          request.auth,
+          'requests',
+          'view',
+          {
+            clientId: { $in: clientIds },
+            status: {
+              $nin: ['resolved', 'rejected', 'closed', 'declined', 'cancelled'],
+            },
+          },
+        );
+        const rows = await db
+          .collection('requests')
+          .find(requestScope)
+          .sort({ priority: -1, updatedAt: -1 })
+          .limit(5)
+          .project({
+            title: 1,
+            name: 1,
+            clientId: 1,
+            status: 1,
+            priority: 1,
+            dueAt: 1,
+            createdAt: 1,
+          })
+          .toArray();
+        pendingRequests = rows.map((row) => ({
+          id: String(row._id),
+          title: row.title ?? row.name ?? 'Client request',
+          clientId: String(row.clientId),
+          clientName: clientNames.get(String(row.clientId)) ?? 'Client',
+          status: row.status,
+          priority: row.priority ?? 'normal',
+          dueAt: row.dueAt ?? null,
+        }));
+      }
+
+      let overdueFollowUps = null;
+      if (canViewCommunications && clientIds.length) {
+        const today = now.toISOString().slice(0, 10);
+        const rows = await db
+          .collection('auditLogs')
+          .find({
+            clientId: { $in: clientIds },
+            module,
+            action: 'communication_log',
+            outcome: 'success',
+            'details.followUpAt': { $type: 'string', $lt: today },
+          })
+          .sort({ 'details.followUpAt': 1 })
+          .limit(5)
+          .project({
+            clientId: 1,
+            'details.followUpAt': 1,
+            'details.summary': 1,
+            createdAt: 1,
+          })
+          .toArray();
+        overdueFollowUps = rows.map((row) => ({
+          clientId: String(row.clientId),
+          clientName: clientNames.get(String(row.clientId)) ?? 'Client',
+          dueAt: row.details.followUpAt,
+          summary: row.details.summary ?? 'Review logged follow-up date',
+        }));
+      }
+
+      let upcomingRenewals = null;
+      if (canViewContracts && clientIds.length) {
+        const horizon = new Date(now.getTime() + 90 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        upcomingRenewals = await db
+          .collection('clientContracts')
+          .find({
+            clientId: { $in: clientIds },
+            archivedAt: null,
+            agreementStatus: 'active',
+            renewalDate: { $gte: through, $lte: horizon },
+          })
+          .sort({ renewalDate: 1 })
+          .limit(5)
+          .project({ clientId: 1, title: 1, renewalDate: 1 })
+          .toArray();
+        upcomingRenewals = upcomingRenewals.map((row) => ({
+          clientId: String(row.clientId),
+          clientName: clientNames.get(String(row.clientId)) ?? 'Client',
+          title: row.title,
+          renewalDate: row.renewalDate,
+          daysRemaining: Math.max(
+            0,
+            Math.ceil(
+              (new Date(`${row.renewalDate}T00:00:00Z`) -
+                new Date(`${through}T00:00:00Z`)) /
+                86_400_000,
+            ),
+          ),
+        }));
+      }
+
+      let onboarding = null;
+      let onboardingCount = null;
+      if (
+        grants(request.auth.role, module, 'onboarding.view') &&
+        clientIds.length
+      ) {
+        const onboardingFilter = {
+          clientId: { $in: clientIds },
+          archivedAt: null,
+          status: { $nin: ['done', 'skipped'] },
+        };
+        onboardingCount = (
+          await db
+            .collection('clientOnboardingItems')
+            .distinct('clientId', onboardingFilter)
+        ).length;
+        const items = await db
+          .collection('clientOnboardingItems')
+          .find({
+            ...onboardingFilter,
+          })
+          .sort({ dueAt: 1 })
+          .limit(10)
+          .project({ clientId: 1, title: 1, name: 1, dueAt: 1, status: 1 })
+          .toArray();
+        onboarding = items.map((row) => ({
+          clientId: String(row.clientId),
+          clientName: clientNames.get(String(row.clientId)) ?? 'Client',
+          title: row.title ?? row.name ?? 'Onboarding requirement',
+          dueAt: row.dueAt ?? null,
+          status: row.status,
+        }));
+      }
+
+      let offboardings = null;
+      if (
+        grants(request.auth.role, module, 'offboarding.view') &&
+        clientIds.length
+      ) {
+        offboardings = await db
+          .collection('clientOffboardings')
+          .find({
+            clientId: { $in: clientIds },
+            status: 'in_progress',
+          })
+          .sort({ effectiveDate: 1 })
+          .limit(10)
+          .project({ clientId: 1, reason: 1, effectiveDate: 1, status: 1 })
+          .toArray();
+        offboardings = offboardings.map((row) => ({
+          clientId: String(row.clientId),
+          clientName: clientNames.get(String(row.clientId)) ?? 'Client',
+          reason: row.reason,
+          effectiveDate: row.effectiveDate,
+          status: row.status,
+        }));
+      }
+
+      let assets = null;
+      if (
+        grants(request.auth.role, module, 'assets.view') &&
+        clientIds.length
+      ) {
+        assets = await db
+          .collection('clientAssets')
+          .find({
+            clientId: { $in: clientIds },
+            archivedAt: null,
+          })
+          .sort({ expiresAt: 1 })
+          .limit(10)
+          .project({
+            clientId: 1,
+            name: 1,
+            type: 1,
+            accessStatus: 1,
+            expiresAt: 1,
+          })
+          .toArray();
+        assets = assets.map((row) => ({
+          clientId: String(row.clientId),
+          clientName: clientNames.get(String(row.clientId)) ?? 'Client',
+          name: row.name,
+          type: row.type,
+          accessStatus: row.accessStatus,
+          expiresAt: row.expiresAt ?? null,
+        }));
+      }
+
+      let renewalCount = null;
+      if (canViewContracts && clientIds.length) {
+        const horizon = new Date(now.getTime() + 90 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        renewalCount = await db.collection('clientContracts').countDocuments({
+          clientId: { $in: clientIds },
+          archivedAt: null,
+          agreementStatus: 'active',
+          renewalDate: { $gte: through, $lte: horizon },
+        });
+      }
+
+      const activeCount = visibleClients.filter((client) =>
+        ['active', undefined, null].includes(client.status),
+      ).length;
+      response.json({
+        range,
+        from,
+        through,
+        scope: request.auth.user.userType === 'admin' ? 'all' : 'assigned',
+        counts: {
+          total: visibleClients.length,
+          active: activeCount,
+          onboarding: onboardingCount,
+          paused: visibleClients.filter((client) => client.status === 'paused')
+            .length,
+          atRisk: healthDistribution?.red ?? null,
+          upcomingRenewals: renewalCount,
+        },
+        healthDistribution,
+        healthTrend: null,
+        servicePerformance,
+        atRiskClients: canViewHealth ? atRisk.slice(0, 5) : null,
+        pendingRequests,
+        overdueFollowUps,
+        upcomingRenewals,
+        onboarding,
+        offboardings,
+        assets,
+        unavailable: {
+          healthTrend: 'Historical client health snapshots are not stored.',
+          retention: 'Historical retained-client cohorts are not stored.',
+          periodicReviews: 'Periodic client review schedules are not stored.',
+          commitments:
+            'Client commitments are not stored as a separate record.',
+        },
       });
     },
   );

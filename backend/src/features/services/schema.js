@@ -80,6 +80,44 @@ const planFields = {
   playbook: playbook.optional(),
 };
 
+// Assignment-level ownership and renewal details are optional so existing
+// service records and clients remain compatible with the expanded editor.
+const assignmentFields = {
+  ownerId: nullableId,
+  deliveryTeamIds: z
+    .array(
+      z.union([
+        z.instanceof(ObjectId),
+        z
+          .string()
+          .regex(/^[a-f0-9]{24}$/i)
+          .transform((value) => new ObjectId(value)),
+      ]),
+    )
+    .max(50)
+    .refine(
+      (ids) => new Set(ids.map(String)).size === ids.length,
+      'Choose different delivery team members.',
+    )
+    .default([]),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
+  renewalAt: z.iso.date().nullable().default(null),
+  renewalType: z.string().trim().max(80).nullable().default(null),
+  noticePeriodDays: z.number().int().min(0).max(3650).nullable().default(null),
+  autoRenewal: z.boolean().default(false),
+  notes: z.string().trim().max(4000).default(''),
+};
+const assignmentChanges = {
+  ownerId: nullableId.optional(),
+  deliveryTeamIds: assignmentFields.deliveryTeamIds.removeDefault().optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  renewalAt: z.iso.date().nullable().optional(),
+  renewalType: z.string().trim().max(80).nullable().optional(),
+  noticePeriodDays: z.number().int().min(0).max(3650).nullable().optional(),
+  autoRenewal: z.boolean().optional(),
+  notes: z.string().trim().max(4000).optional(),
+};
+
 export const planChanges = z
   .strictObject(planFields)
   .refine(
@@ -89,6 +127,7 @@ export const planChanges = z
 export const versionedPlanChanges = z
   .strictObject({
     ...planFields,
+    ...assignmentChanges,
     reason: z.string().trim().min(1).max(2000),
     effectiveAt: instant,
   })
@@ -102,6 +141,7 @@ export const versionedPlanChanges = z
 export const serviceInput = z.strictObject({
   ...scopeFields,
   ...planFields,
+  ...assignmentFields,
   templateId: nullableId,
 });
 export const sharingInput = z.strictObject({ shared: z.boolean() });

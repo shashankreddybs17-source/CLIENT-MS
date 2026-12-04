@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { HttpError, objectId, publicRecord, read } from '../../http.js';
 import { deny, requirePermission } from '../../security/authorization.js';
 import { grants } from '../../security/permissions.js';
-import { recordId } from '../operations/scope.js';
+import { recordId, recordQuery } from '../operations/scope.js';
 import {
   addAssignment,
   assignmentRoster,
@@ -41,9 +41,11 @@ const directoryInput = z.strictObject({
   ...pageInput,
   search: z.string().trim().max(120).default(''),
   status: z.enum(['all', 'archived', ...projectStates]).default('all'),
+  overdue: z.enum(['all', 'yes']).default('all'),
   health: z.enum(['all', 'green', 'amber', 'red']).default('all'),
   sort: z.enum(['name', 'health_worst']).default('name'),
   clientId: objectId.optional(),
+  serviceId: objectId.optional(),
   staffId: objectId.optional(),
 });
 const detailInput = z.strictObject({ archived: z.literal('true').optional() });
@@ -53,14 +55,19 @@ const activityInput = detailInput.extend({
 });
 const staffInput = z.strictObject({ userId: objectId });
 
-function brief(project, clientName) {
+function brief(project, clientName, managerName = '') {
   return {
     id: String(project._id),
+    code: project.code ?? `PRJ-${String(project._id).slice(-6).toUpperCase()}`,
     name: project.name,
     clientId: project.clientId,
     clientName: clientName ?? '',
     status: project.status ?? 'planned',
     priority: project.priority ?? 'normal',
+    managerId: project.managerId ? String(project.managerId) : null,
+    managerName,
+    serviceId: project.serviceId ? String(project.serviceId) : null,
+    goals: project.goals ?? [],
     startsAt: project.startsAt ?? null,
     dueAt: project.dueAt ?? null,
     archivedAt: project.archivedAt ?? null,
@@ -73,6 +80,8 @@ export function projectRoutes(db) {
   const router = Router();
   const projects = db.collection(projectModule);
   const clients = db.collection('clients');
+  const users = db.collection('users');
+  const services = db.collection('services');
   const assignments = db.collection('assignments');
   const permit = (action) => requirePermission(db, projectModule, action);
   const allowedNotes = (request) =>
@@ -98,12 +107,14 @@ export function projectRoutes(db) {
   }
 
   async function detail(request, project) {
-    const client = await clients.findOne(
-      { _id: project.clientId },
-      { projection: { name: 1 } },
-    );
+    const [client, manager] = await Promise.all([
+      clients.findOne({ _id: project.clientId }, { projection: { name: 1 } }),
+      project.managerId
+        ? users.findOne({ _id: project.managerId }, { projection: { name: 1 } })
+        : null,
+    ]);
     return {
-      ...brief(project, client?.name),
+      ...brief(project, client?.name, manager?.name),
       description: project.description ?? '',
       startsAt: project.startsAt ?? null,
       ...(allowedNotes(request) && {
@@ -125,6 +136,9 @@ export function projectRoutes(db) {
     dueAt: 1,
     archivedAt: 1,
     shared: 1,
+    managerId: 1,
+    serviceId: 1,
+    goals: 1,
     milestones: 1,
     deliverables: 1,
   };
@@ -137,6 +151,73 @@ export function projectRoutes(db) {
       .toArray();
     response.json(rows.map((row) => brief(row)));
   });
+
+  router.get(
+    '/projects/portfolio',
+    permit('view'),
+    async (request, response) => {
+      const healthAccess = grants(
+        request.auth.role,
+        projectModule,
+        'health.view',
+      );
+      const scoped = await projects
+        .find(await projectQuery(db, request.auth, 'view'), {
+          projection: listingProjection,
+        })
+        .toArray();
+      const current = scoped.filter((project) => !project.archivedAt);
+      const userProjectIds = request.auth.user?._id
+        ? await assignments.distinct('projectId', {
+            userId: request.auth.user._id,
+            projectId: { $ne: null },
+          })
+        : [];
+      const now = new Date();
+      const soon = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+      const overdue = current.filter((project) => {
+        const nearest = summary(project, now).nearestDeadline;
+        return nearest?.overdue === true;
+      }).length;
+      const dueSoon = current.filter((project) => {
+        const dueAt = project.dueAt ? new Date(project.dueAt) : null;
+        return (
+          !['completed', 'cancelled'].includes(project.status) &&
+          dueAt &&
+          dueAt >= now &&
+          dueAt <= soon
+        );
+      }).length;
+      const health = healthAccess
+        ? await Promise.all(
+            current.map((project) => calculateProjectHealth(db, project)),
+          )
+        : null;
+      response.json({
+        total: current.length,
+        myProjects: current.filter((project) =>
+          userProjectIds.some((id) => id.equals(project._id)),
+        ).length,
+        archived: scoped.filter((project) => Boolean(project.archivedAt))
+          .length,
+        active: current.filter((project) => project.status === 'active').length,
+        planned: current.filter(
+          (project) => (project.status ?? 'planned') === 'planned',
+        ).length,
+        onHold: current.filter((project) => project.status === 'on_hold')
+          .length,
+        completed: current.filter((project) => project.status === 'completed')
+          .length,
+        overdue,
+        atRisk: health
+          ? health.filter(({ status }) => status === 'red').length
+          : null,
+        dueSoon,
+        healthAvailable: healthAccess,
+        dueSoonDays: 14,
+      });
+    },
+  );
 
   router.get('/projects/options', permit('view'), async (request, response) => {
     const auth = request.auth;
@@ -152,8 +233,12 @@ export function projectRoutes(db) {
         await projectQuery(db, auth, 'view', {}, { includeArchived: true }),
       ),
     ]);
+    const clientIds = available.map(({ _id }) => _id);
     const ids = await assignments.distinct('userId', {
-      projectId: { $in: projectIds },
+      $or: [
+        { projectId: { $in: projectIds } },
+        { clientId: { $in: clientIds }, projectId: null },
+      ],
     });
     const staff = await db
       .collection('users')
@@ -166,6 +251,18 @@ export function projectRoutes(db) {
     response.json({
       clients: available.map(publicRecord),
       staff: staff.map(publicRecord),
+      services: grants(auth.role, 'services', 'view')
+        ? await services
+            .find({ clientId: { $in: clientIds }, archivedAt: null })
+            .project({ name: 1, clientId: 1 })
+            .sort({ name: 1 })
+            .map((service) => ({
+              id: String(service._id),
+              name: service.name,
+              clientId: String(service.clientId),
+            }))
+            .toArray()
+        : [],
     });
   });
 
@@ -176,7 +273,9 @@ export function projectRoutes(db) {
       const {
         search,
         status,
+        overdue,
         clientId,
+        serviceId,
         staffId,
         health,
         sort,
@@ -191,6 +290,19 @@ export function projectRoutes(db) {
       if ((health !== 'all' || sort === 'health_worst') && !healthAccess)
         await deny(db, request, projectModule, 'health.view');
       const criteria = clientId ? { clientId } : {};
+      if (serviceId) {
+        if (!grants(request.auth.role, 'services', 'view'))
+          await deny(db, request, 'services', 'view', serviceId);
+        const service = await db.collection('services').findOne(
+          await recordQuery(db, request.auth, 'services', 'view', {
+            _id: serviceId,
+          }),
+          { projection: { _id: 1, clientId: 1 } },
+        );
+        if (!service) await deny(db, request, 'services', 'view', serviceId);
+        criteria.serviceId = serviceId;
+        criteria.clientId = service.clientId;
+      }
       if (status === 'archived') criteria.archivedAt = { $ne: null };
       else if (status === 'planned')
         criteria.status = { $in: ['planned', null] };
@@ -222,10 +334,16 @@ export function projectRoutes(db) {
             })),
           )
         : allRows;
-      const filtered =
+      const healthFiltered =
         health === 'all'
           ? rows
           : rows.filter((row) => row.health.status === health);
+      const filtered =
+        overdue === 'yes'
+          ? healthFiltered.filter(
+              (row) => summary(row).nearestDeadline?.overdue,
+            )
+          : healthFiltered;
       const ordered =
         sort === 'health_worst' && healthAccess
           ? [...filtered].sort(
@@ -247,9 +365,21 @@ export function projectRoutes(db) {
             .toArray()
         ).map((row) => [String(row._id), row.name]),
       );
+      const managerIds = pagedRows.map((row) => row.managerId).filter(Boolean);
+      const managerNames = new Map(
+        (
+          await users
+            .find({ _id: { $in: managerIds } }, { projection: { name: 1 } })
+            .toArray()
+        ).map((person) => [String(person._id), person.name]),
+      );
       response.json({
         items: pagedRows.map((row) => ({
-          ...brief(row, names.get(String(row.clientId))),
+          ...brief(
+            row,
+            names.get(String(row.clientId)),
+            managerNames.get(String(row.managerId)),
+          ),
           ...(healthAccess && { health: row.health }),
         })),
         total: ordered.length,
@@ -296,6 +426,50 @@ export function projectRoutes(db) {
         'INVALID_PROJECT_CLIENT',
       );
     }
+    if (input.serviceId) {
+      if (!grants(request.auth.role, 'services', 'view'))
+        await deny(db, request, 'services', 'view', input.serviceId);
+      if (
+        !(await services.findOne({
+          _id: input.serviceId,
+          clientId: input.clientId,
+          archivedAt: null,
+        }))
+      ) {
+        if (request.auth.user.userType !== 'admin')
+          await deny(db, request, 'services', 'view', input.serviceId);
+        throw new HttpError(
+          400,
+          'Choose a service for this client.',
+          'INVALID_PROJECT_SERVICE',
+        );
+      }
+    }
+    if (input.managerId) {
+      const [manager, clientAssignment] = await Promise.all([
+        users.findOne(
+          { _id: input.managerId, userType: 'staff', status: 'active' },
+          { projection: { _id: 1 } },
+        ),
+        assignments.findOne(
+          {
+            userId: input.managerId,
+            clientId: input.clientId,
+            projectId: null,
+          },
+          { projection: { _id: 1 } },
+        ),
+      ]);
+      if (!manager || !clientAssignment) {
+        if (request.auth.user.userType !== 'admin')
+          await deny(db, request, projectModule, 'create', input.clientId);
+        throw new HttpError(
+          400,
+          'Assign the project manager to the client first.',
+          'CLIENT_ASSIGNMENT_REQUIRED',
+        );
+      }
+    }
     const now = new Date();
     const record = {
       description: '',
@@ -307,34 +481,47 @@ export function projectRoutes(db) {
       _id: new ObjectId(),
       milestones: [],
       deliverables: [],
+      goals: [],
       shared: false,
       createdAt: now,
       updatedAt: now,
       createdBy: request.auth.user._id,
     };
-    const assignment =
-      request.auth.user.userType === 'staff'
-        ? await recordAssignment(db, request, {
-            ...staffScope(record),
-            userId: request.auth.user._id,
-          })
-        : null;
+    record.code = `PRJ-${String(record._id).slice(-6).toUpperCase()}`;
+    const createdAssignments = [];
     try {
+      const candidateIds = [
+        ...(request.auth.user.userType === 'staff'
+          ? [request.auth.user._id]
+          : []),
+        ...(input.managerId ? [input.managerId] : []),
+      ];
+      for (const userId of new Map(
+        candidateIds.map((id) => [String(id), id]),
+      ).values()) {
+        createdAssignments.push(
+          await recordAssignment(db, request, {
+            ...staffScope(record),
+            userId,
+          }),
+        );
+      }
       await projects.insertOne(record);
     } catch (error) {
       if (
-        assignment &&
         !(await projects.findOne(
           { _id: record._id },
           { projection: { _id: 1 } },
         ))
       ) {
-        await assignments.deleteOne({ _id: assignment._id });
+        await assignments.deleteMany({
+          _id: { $in: createdAssignments.map(({ _id }) => _id) },
+        });
       }
       throw error;
     }
     await projectEvent(db, request, record, 'create');
-    if (assignment)
+    for (const assignment of createdAssignments)
       await auditAssignment(db, request, assignment, 'assignment_create');
     response.status(201).json(await detail(request, record));
   });
@@ -349,6 +536,64 @@ export function projectRoutes(db) {
       throw new HttpError(400, 'Provide a project change.', 'INVALID_INPUT');
     await checkNotes(request, fields, project._id);
     const next = { ...project, ...fields };
+    if (fields.serviceId) {
+      if (!grants(request.auth.role, 'services', 'view'))
+        await deny(db, request, 'services', 'view', fields.serviceId);
+      if (
+        !(await services.findOne({
+          _id: fields.serviceId,
+          clientId: project.clientId,
+          archivedAt: null,
+        }))
+      ) {
+        if (request.auth.user.userType !== 'admin')
+          await deny(db, request, 'services', 'view', fields.serviceId);
+        throw new HttpError(
+          400,
+          'Choose a service for this client.',
+          'INVALID_PROJECT_SERVICE',
+        );
+      }
+    }
+    if (fields.managerId) {
+      const [manager, clientAssignment] = await Promise.all([
+        users.findOne(
+          { _id: fields.managerId, userType: 'staff', status: 'active' },
+          { projection: { _id: 1 } },
+        ),
+        assignments.findOne(
+          {
+            userId: fields.managerId,
+            clientId: project.clientId,
+            projectId: null,
+          },
+          { projection: { _id: 1 } },
+        ),
+      ]);
+      if (!manager || !clientAssignment) {
+        if (request.auth.user.userType !== 'admin')
+          await deny(db, request, projectModule, 'edit', project._id);
+        throw new HttpError(
+          400,
+          'Assign the project manager to the client first.',
+          'CLIENT_ASSIGNMENT_REQUIRED',
+        );
+      }
+      if (
+        !String(project.managerId ?? '') ||
+        !project.managerId.equals(fields.managerId)
+      ) {
+        const existing = await assignments.findOne({
+          ...staffScope(project),
+          userId: fields.managerId,
+        });
+        if (!existing)
+          await addAssignment(db, request, {
+            ...staffScope(project),
+            userId: fields.managerId,
+          });
+      }
+    }
     verifyDates(next.startsAt, next.dueAt);
     if (fields.startsAt !== undefined) {
       for (const item of [

@@ -5,7 +5,7 @@ import { create as contentDisposition } from 'content-disposition';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { HttpError, name, objectId, publicRecord, read } from '../../http.js';
-import { requirePermission } from '../../security/authorization.js';
+import { deny, requirePermission } from '../../security/authorization.js';
 import { notify } from './notifications.js';
 import { description } from './schemas.js';
 import {
@@ -21,29 +21,76 @@ import {
 } from './scope.js';
 import { readMedia, removeMedia, storeMedia } from '../../services/media.js';
 
-const metadata = z.strictObject({
-  ...scopeFields,
-  name,
-  description,
-  category: z.string().trim().max(80).default(''),
-  tags: z
-    .array(z.string().trim().min(1).max(40))
-    .max(20)
-    .default([])
-    .transform((items) => [
-      ...new Set(items.map((item) => item.toLowerCase())),
-    ]),
-});
-const changeMetadata = z.strictObject({
-  name: name.optional(),
-  description: z.string().trim().max(4000).optional(),
-  category: z.string().trim().max(80).optional(),
-  tags: metadata.shape.tags.optional(),
-});
+const metadata = z
+  .strictObject({
+    ...scopeFields,
+    name,
+    description,
+    category: z.string().trim().max(80).default(''),
+    tags: z
+      .array(z.string().trim().min(1).max(40))
+      .max(20)
+      .default([])
+      .transform((items) => [
+        ...new Set(items.map((item) => item.toLowerCase())),
+      ]),
+    status: z
+      .enum(['draft', 'under_review', 'approved', 'expired'])
+      .default('draft'),
+    effectiveDate: z.iso.date().nullable().default(null),
+    expiryDate: z.iso.date().nullable().default(null),
+    reviewDate: z.iso.date().nullable().default(null),
+    internalNotes: z.string().trim().max(4000).default(''),
+  })
+  .superRefine((fields, context) => {
+    if (
+      fields.effectiveDate &&
+      fields.expiryDate &&
+      fields.expiryDate < fields.effectiveDate
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['expiryDate'],
+        message: 'Expiry date cannot be before the effective date.',
+      });
+  });
+const changeMetadata = z
+  .strictObject({
+    name: name.optional(),
+    description: z.string().trim().max(4000).optional(),
+    category: z.string().trim().max(80).optional(),
+    tags: metadata.shape.tags.optional(),
+    status: metadata.shape.status.optional(),
+    effectiveDate: metadata.shape.effectiveDate.optional(),
+    expiryDate: metadata.shape.expiryDate.optional(),
+    reviewDate: metadata.shape.reviewDate.optional(),
+    internalNotes: metadata.shape.internalNotes.optional(),
+  })
+  .superRefine((fields, context) => {
+    if (
+      fields.effectiveDate &&
+      fields.expiryDate &&
+      fields.expiryDate < fields.effectiveDate
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['expiryDate'],
+        message: 'Expiry date cannot be before the effective date.',
+      });
+  });
 const listInput = scopeFilters.extend({
   archived: z.enum(['true', 'false']).default('false'),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  search: z.string().trim().max(120).optional(),
+  category: z.string().trim().max(80).optional(),
+  status: z.enum(['draft', 'under_review', 'approved', 'expired']).optional(),
+  shared: z.enum(['true', 'false']).optional(),
+  uploadedBy: objectId.optional(),
+  sort: z.enum(['updated_desc', 'name_asc', 'expiry_asc']).optional(),
 });
 const sharingInput = z.strictObject({ shared: z.boolean() });
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ingest = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -185,22 +232,160 @@ export function fileRoutes(db) {
         _id: recordId(request),
         archivedAt: { $type: 'date' },
       });
+    const present = (request, record) => {
+      const value = publicRecord(record);
+      if (
+        !request.auth.role.permissions[module]?.includes('view_internal_notes')
+      )
+        delete value.internalNotes;
+      return value;
+    };
+    const protectInternalNotes = async (request, fields) => {
+      if (
+        Object.hasOwn(fields, 'internalNotes') &&
+        !request.auth.role.permissions[module]?.includes('view_internal_notes')
+      )
+        await deny(
+          db,
+          request,
+          module,
+          'view_internal_notes',
+          request.params.id ? recordId(request) : undefined,
+        );
+    };
+    router.get(
+      path + '/overview',
+      permit('view'),
+      async (request, response) => {
+        const filters = read(scopeFilters, request.query);
+        const query = await recordQuery(
+          db,
+          request.auth,
+          module,
+          'view',
+          filters,
+        );
+        const [total, archived, deliverables, expiringSoon, recentUploads] =
+          await Promise.all([
+            records.countDocuments({ ...query, archivedAt: null }),
+            records.countDocuments({ ...query, archivedAt: { $type: 'date' } }),
+            module === 'files'
+              ? records.countDocuments({
+                  ...query,
+                  archivedAt: null,
+                  category: 'deliverable',
+                })
+              : Promise.resolve(0),
+            module === 'documents'
+              ? records.countDocuments({
+                  ...query,
+                  archivedAt: null,
+                  expiryDate: {
+                    $gte: new Date().toISOString().slice(0, 10),
+                    $lte: new Date(Date.now() + 30 * 86400000)
+                      .toISOString()
+                      .slice(0, 10),
+                  },
+                })
+              : Promise.resolve(0),
+            records.countDocuments({
+              ...query,
+              archivedAt: null,
+              createdAt: { $gte: new Date(Date.now() - 7 * 86400000) },
+            }),
+          ]);
+        const byStatus =
+          module === 'documents'
+            ? await records
+                .aggregate([
+                  { $match: { ...query, archivedAt: null } },
+                  { $group: { _id: '$status', count: { $sum: 1 } } },
+                ])
+                .toArray()
+            : [];
+        response.json({
+          total,
+          archived,
+          deliverables,
+          expiringSoon,
+          recentUploads,
+          byStatus: Object.fromEntries(
+            byStatus.map(({ _id, count }) => [_id ?? 'draft', count]),
+          ),
+        });
+      },
+    );
     router.get(path, permit('view'), async (request, response) => {
-      const { archived, ...filters } = read(listInput, request.query);
+      const {
+        archived,
+        page,
+        pageSize,
+        search,
+        category,
+        status,
+        shared,
+        uploadedBy,
+        sort,
+        ...filters
+      } = read(listInput, request.query);
+      const query = await recordQuery(db, request.auth, module, 'view', {
+        ...filters,
+        archivedAt: archived === 'true' ? { $type: 'date' } : null,
+        ...(category && { category }),
+        ...(status && { status }),
+        ...(shared && { shared: shared === 'true' }),
+        ...(uploadedBy && { createdBy: uploadedBy }),
+        ...(search && {
+          $or: [
+            { name: { $regex: escapeRegex(search), $options: 'i' } },
+            { category: { $regex: escapeRegex(search), $options: 'i' } },
+            { tags: { $regex: escapeRegex(search), $options: 'i' } },
+          ],
+        }),
+      });
+      const ordering =
+        sort === 'name_asc'
+          ? { name: 1 }
+          : sort === 'expiry_asc'
+            ? { expiryDate: 1, updatedAt: -1 }
+            : { updatedAt: -1 };
+      if (
+        page !== undefined ||
+        pageSize !== undefined ||
+        search ||
+        category ||
+        status ||
+        shared ||
+        uploadedBy ||
+        sort
+      ) {
+        const size = pageSize ?? 25;
+        const current = page ?? 1;
+        const [rows, total] = await Promise.all([
+          records
+            .find(query)
+            .sort(ordering)
+            .skip((current - 1) * size)
+            .limit(size)
+            .toArray(),
+          records.countDocuments(query),
+        ]);
+        return response.json({
+          items: rows.map((row) => present(request, row)),
+          total,
+          page: current,
+          pageSize: size,
+        });
+      }
       const rows = await records
-        .find(
-          await recordQuery(db, request.auth, module, 'view', {
-            ...filters,
-            archivedAt: archived === 'true' ? { $type: 'date' } : null,
-          }),
-        )
-        .sort({ updatedAt: -1 })
+        .find(query)
+        .sort(ordering)
         .limit(250)
         .toArray();
-      response.json(cleanRecords(rows));
+      response.json(rows.map((row) => present(request, row)));
     });
     router.get(path + '/:id', permit('view'), async (request, response) =>
-      response.json(publicRecord(await one(request, 'view'))),
+      response.json(present(request, await one(request, 'view'))),
     );
     router.post(
       path + '/:id/sharing',
@@ -220,7 +405,7 @@ export function fileRoutes(db) {
             'FILE_CHANGED',
           );
         await event(db, request, module, shared ? 'share' : 'unshare', updated);
-        response.json(publicRecord(updated));
+        response.json(present(request, updated));
       },
     );
     router.get(
@@ -279,6 +464,7 @@ export function fileRoutes(db) {
       requireUpload,
       async (request, response) => {
         const fields = read(metadata, fileMetadata(request.body.metadata));
+        await protectInternalNotes(request, fields);
         await assertScope(db, request, module, 'create', fields);
         const id = new ObjectId();
         const version = await newVersion(blobs, request, module, id, 1);
@@ -310,7 +496,7 @@ export function fileRoutes(db) {
           title: 'New upload: ' + record.name,
           actorId: request.auth.user._id,
         });
-        response.status(201).json(publicRecord(record));
+        response.status(201).json(present(request, record));
       },
     );
     router.post(
@@ -354,6 +540,7 @@ export function fileRoutes(db) {
     router.patch(path + '/:id', permit('edit'), async (request, response) => {
       const record = await one(request, 'edit');
       const fields = read(changeMetadata, request.body);
+      await protectInternalNotes(request, fields);
       await records.updateOne(
         { _id: record._id, ...active },
         { $set: { ...fields, updatedAt: new Date() } },
@@ -378,7 +565,7 @@ export function fileRoutes(db) {
             'FILE_CHANGED',
           );
         await event(db, request, module, 'restore', restored);
-        response.json(publicRecord(restored));
+        response.json(present(request, restored));
       },
     );
     router.delete(

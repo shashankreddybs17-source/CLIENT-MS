@@ -11,6 +11,7 @@ import { grants } from '../../security/permissions.js';
 import { notify } from '../operations/notifications.js';
 import {
   active,
+  assignedUser,
   assertScope,
   event,
   insertRecord,
@@ -37,6 +38,7 @@ const filterInput = z.strictObject({
   projectId: objectId.optional(),
   search: z.string().trim().max(120).default(''),
   status: z.enum(['all', 'active', 'paused', 'ended']).default('all'),
+  archived: z.coerce.boolean().default(false),
   category: z.string().trim().max(80).default('all'),
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
@@ -89,6 +91,14 @@ const serviceSnapshot = (record) => ({
   pauses: record.pauses ?? [],
   status: record.status ?? 'active',
   templateId: record.templateId ?? null,
+  ownerId: record.ownerId ?? null,
+  deliveryTeamIds: record.deliveryTeamIds ?? [],
+  priority: record.priority ?? 'normal',
+  renewalAt: record.renewalAt ?? null,
+  renewalType: record.renewalType ?? null,
+  noticePeriodDays: record.noticePeriodDays ?? null,
+  autoRenewal: record.autoRenewal ?? false,
+  notes: record.notes ?? '',
 });
 const stableDeliverables = (fields, base) => {
   const old = base?.deliverables ?? [];
@@ -184,6 +194,7 @@ export function serviceRoutes(db) {
   const one = (request, action) =>
     scopedRecord(db, request, module, module, action, {
       _id: recordId(request),
+      ...(request.query.archived === '1' && { archivedAt: { $ne: null } }),
     });
 
   async function loadTemplate(id) {
@@ -191,6 +202,20 @@ export function serviceRoutes(db) {
     if (!template)
       throw new HttpError(404, 'Service plan not found.', 'NOT_FOUND');
     return template;
+  }
+
+  async function validateAssignmentTeam(
+    request,
+    scope,
+    ownerId,
+    deliveryTeamIds,
+  ) {
+    const ids = [
+      ...new Set(
+        [ownerId, ...(deliveryTeamIds ?? [])].filter(Boolean).map(String),
+      ),
+    ];
+    for (const id of ids) await assignedUser(db, scope, new ObjectId(id));
   }
 
   async function announce(request, service, created) {
@@ -381,6 +406,7 @@ export function serviceRoutes(db) {
               }
             : {};
     const baseQuery = await recordQuery(db, request.auth, module, 'view', {
+      archivedAt: filter.archived ? { $ne: null } : null,
       ...(filter.clientId && { clientId: filter.clientId }),
       ...(filter.projectId && { projectId: filter.projectId }),
       ...(filter.category !== 'all' && { category: filter.category }),
@@ -482,15 +508,254 @@ export function serviceRoutes(db) {
       },
     });
   });
+  router.get(
+    '/services/portfolio',
+    permit('view'),
+    async (request, response) => {
+      const query = await recordQuery(db, request.auth, module, 'view');
+      const now = new Date();
+      const today = now.toISOString().slice(0, 10);
+      const inSevenDays = new Date(now.getTime() + 7 * 86400000);
+      const [records, planCount] = await Promise.all([
+        services
+          .find(query, {
+            projection: {
+              _id: 1,
+              clientId: 1,
+              status: 1,
+              pauses: 1,
+              deliverables: 1,
+            },
+          })
+          .toArray(),
+        templates.countDocuments(active),
+      ]);
+      const activeRecords = records.filter(
+        (record) => record.status !== 'ended' && !pausedNow(record, now),
+      );
+      const ids = records.map(({ _id }) => _id);
+      const [dueSlots, overdueSlots, periods, riskRows] = await Promise.all([
+        db
+          .collection('serviceScheduleSlots')
+          .find(
+            {
+              serviceId: { $in: ids },
+              archivedAt: null,
+              status: 'pending',
+              dueAt: { $gte: now, $lte: inSevenDays },
+            },
+            { projection: { _id: 1 } },
+          )
+          .toArray(),
+        db
+          .collection('serviceScheduleSlots')
+          .find(
+            {
+              serviceId: { $in: ids },
+              archivedAt: null,
+              status: 'pending',
+              dueAt: { $lt: now },
+            },
+            { projection: { serviceId: 1 } },
+          )
+          .toArray(),
+        db
+          .collection('serviceSchedulePeriods')
+          .find(
+            {
+              serviceId: { $in: ids },
+              archivedAt: null,
+              periodStart: { $lte: today },
+              periodEnd: { $gte: today },
+            },
+            { projection: { serviceId: 1, periodKey: 1, target: 1 } },
+          )
+          .toArray(),
+        grants(request.auth.role, 'risks', 'view')
+          ? db
+              .collection('risks')
+              .find(
+                {
+                  scopeType: 'service',
+                  scopeId: { $in: ids },
+                  archivedAt: null,
+                  status: { $in: ['open', 'mitigating'] },
+                },
+                { projection: { scopeId: 1 } },
+              )
+              .toArray()
+          : Promise.resolve([]),
+      ]);
+      const currentPeriods = periods.map((period) => ({
+        serviceId: period.serviceId,
+        periodKey: period.periodKey,
+      }));
+      const deliveredRows = currentPeriods.length
+        ? await db
+            .collection('work')
+            .aggregate([
+              {
+                $match: {
+                  serviceId: { $in: ids },
+                  servicePeriodKey: {
+                    $in: [
+                      ...new Set(
+                        currentPeriods.map(({ periodKey }) => periodKey),
+                      ),
+                    ],
+                  },
+                  archivedAt: null,
+                },
+              },
+              { $group: { _id: null, units: { $sum: '$units' } } },
+            ])
+            .toArray()
+        : [];
+      const target = periods.reduce(
+        (sum, period) => sum + (period.target ?? 0),
+        0,
+      );
+      const delivered = deliveredRows[0]?.units ?? 0;
+      const paused = records.filter(
+        (record) => record.status !== 'ended' && pausedNow(record, now),
+      ).length;
+      response.json({
+        servicePlans: planCount,
+        activeAssignments: activeRecords.length,
+        clientsReceiving: new Set(
+          activeRecords.map(({ clientId }) => String(clientId)),
+        ).size,
+        deliverablesDue: dueSlots.length,
+        completion: target
+          ? Math.min(100, Math.round((delivered / target) * 100))
+          : null,
+        missed: overdueSlots.length,
+        atRisk: grants(request.auth.role, 'risks', 'view')
+          ? new Set(riskRows.map(({ scopeId }) => String(scopeId))).size
+          : null,
+        paused,
+      });
+    },
+  );
+  router.get(
+    '/services/portfolio/schedule',
+    permit('schedule.view'),
+    async (request, response) => {
+      const query = await recordQuery(
+        db,
+        request.auth,
+        module,
+        'schedule.view',
+      );
+      const records = await services
+        .find(query, { projection: { _id: 1 } })
+        .toArray();
+      const ids = records.map(({ _id }) => _id);
+      const periods = await db
+        .collection('serviceSchedulePeriods')
+        .find({ serviceId: { $in: ids }, archivedAt: null })
+        .sort({ periodStart: -1 })
+        .limit(1000)
+        .toArray();
+      const delivered = periods.length
+        ? await db
+            .collection('work')
+            .aggregate([
+              {
+                $match: {
+                  serviceId: { $in: ids },
+                  archivedAt: null,
+                  servicePeriodKey: {
+                    $in: [
+                      ...new Set(periods.map(({ periodKey }) => periodKey)),
+                    ],
+                  },
+                },
+              },
+              {
+                $group: {
+                  _id: {
+                    serviceId: '$serviceId',
+                    periodKey: '$servicePeriodKey',
+                    deliverableId: '$serviceDeliverableId',
+                  },
+                  units: { $sum: '$units' },
+                },
+              },
+            ])
+            .toArray()
+        : [];
+      const amounts = new Map(
+        delivered.map((item) => [
+          `${item._id.serviceId}/${item._id.periodKey}/${item._id.deliverableId}`,
+          item.units,
+        ]),
+      );
+      const names = new Map(
+        (
+          await services
+            .find(
+              { _id: { $in: ids } },
+              { projection: { name: 1, deliverables: 1 } },
+            )
+            .toArray()
+        ).map((service) => [String(service._id), service]),
+      );
+      response.json(
+        periods.map((period) => {
+          const service = names.get(String(period.serviceId));
+          const deliverable = service?.deliverables?.find(
+            (item) =>
+              String(item.deliverableId) === String(period.deliverableId),
+          );
+          const value =
+            amounts.get(
+              `${period.serviceId}/${period.periodKey}/${period.deliverableId}`,
+            ) ?? 0;
+          return {
+            ...publicRecord(period),
+            serviceName: service?.name ?? 'Service',
+            deliverableName: deliverable?.name ?? 'Deliverable',
+            delivered: value,
+            progress: period.target
+              ? Math.min(100, Math.round((value / period.target) * 100))
+              : 0,
+            paceStatus:
+              value >= period.target
+                ? 'on_track'
+                : period.periodEnd < new Date().toISOString().slice(0, 10)
+                  ? 'behind'
+                  : 'at_risk',
+          };
+        }),
+      );
+    },
+  );
   router.get('/services/:id', permit('view'), async (request, response) =>
     response.json(externalView(await one(request, 'view'))),
   );
   router.post('/services', permit('create'), async (request, response) => {
-    const { clientId, projectId, templateId, ...changes } = read(
-      serviceInput,
-      request.body,
-    );
+    const {
+      clientId,
+      projectId,
+      templateId,
+      ownerId,
+      deliveryTeamIds,
+      priority,
+      renewalAt,
+      renewalType,
+      noticePeriodDays,
+      autoRenewal,
+      notes,
+      ...changes
+    } = read(serviceInput, request.body);
     await assertScope(db, request, module, 'create', { clientId, projectId });
+    await validateAssignmentTeam(
+      request,
+      { clientId, projectId },
+      ownerId,
+      deliveryTeamIds,
+    );
     let base;
     if (templateId) {
       if (!grants(request.auth.role, module, 'view'))
@@ -503,6 +768,14 @@ export function serviceRoutes(db) {
       clientId,
       projectId,
       templateId,
+      ownerId,
+      deliveryTeamIds,
+      priority,
+      renewalAt,
+      renewalType,
+      noticePeriodDays,
+      autoRenewal,
+      notes,
       shared: false,
       version: 1,
       status: 'active',
@@ -535,6 +808,12 @@ export function serviceRoutes(db) {
     )
       await deny(db, request, module, 'playbook.edit', record._id);
     const { reason, effectiveAt, ...fields } = change;
+    await validateAssignmentTeam(
+      request,
+      record,
+      fields.ownerId ?? record.ownerId,
+      fields.deliveryTeamIds ?? record.deliveryTeamIds,
+    );
     const saved = await versionChange(request, record, fields, {
       reason,
       effectiveAt,
@@ -554,6 +833,39 @@ export function serviceRoutes(db) {
         .sort({ version: -1 })
         .toArray();
       response.json(rows.map(historyView));
+    },
+  );
+  router.get(
+    '/services/:id/activity',
+    permit('view'),
+    async (request, response) => {
+      const record = await one(request, 'view');
+      const rows = await db
+        .collection('auditLogs')
+        .find({
+          module,
+          recordId: record._id,
+          clientId: record.clientId,
+          projectId: record.projectId ?? null,
+        })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(100)
+        .toArray();
+      const actorIds = rows.map(({ actorId }) => actorId).filter(Boolean);
+      const actors = new Map(
+        (
+          await db
+            .collection('users')
+            .find({ _id: { $in: actorIds } }, { projection: { name: 1 } })
+            .toArray()
+        ).map(({ _id, name }) => [String(_id), name]),
+      );
+      response.json(
+        rows.map((item) => ({
+          ...publicRecord(item),
+          actorName: actors.get(String(item.actorId)) ?? 'System',
+        })),
+      );
     },
   );
   router.get(

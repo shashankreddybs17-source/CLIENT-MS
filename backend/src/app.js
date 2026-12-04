@@ -17,6 +17,7 @@ import { clientSuccessRoutes } from './features/clients/success.js';
 import { clientContractRoutes } from './features/clients/contracts.js';
 import { directoryRoutes } from './features/directory/routes.js';
 import { projectRoutes } from './features/projects/routes.js';
+import { riskRoutes } from './features/risks/routes.js';
 import { projectExtensionRoutes } from './features/projects/extensions.js';
 import { roleRoutes } from './features/roles/routes.js';
 import { serviceRoutes } from './features/services/routes.js';
@@ -96,6 +97,7 @@ export function createApp({ db, config = readConfig() } = {}) {
       clientContractRoutes,
       projectExtensionRoutes,
       projectRoutes,
+      riskRoutes,
       directoryRoutes,
       serviceRoutes,
       taskExtensionRoutes,

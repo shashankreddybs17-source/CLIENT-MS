@@ -232,6 +232,65 @@ it('assigns reusable plans as snapshots and saves independent custom deliverable
   );
 });
 
+it('returns full-scope service portfolio totals and persists scoped assignment details', async () => {
+  const reusable = await create(planner, 'service-templates', {
+    ...plan,
+    name: 'Portfolio count plan',
+  });
+  const assigned = await create(planner, 'services', {
+    ...permitted,
+    templateId: reusable.id,
+    ownerId: plannerId,
+    deliveryTeamIds: [plannerId],
+    priority: 'high',
+    renewalAt: '2027-01-01',
+    renewalType: 'Annual renewal',
+    noticePeriodDays: 30,
+    autoRenewal: true,
+    notes: 'Renewal discussion required.',
+  });
+  await create(admin, 'risks', {
+    scopeType: 'service',
+    scopeId: assigned.id,
+    title: 'Renewal dependency',
+    severity: 'high',
+  });
+  expect(assigned).toMatchObject({
+    ownerId: plannerId,
+    deliveryTeamIds: [plannerId],
+    priority: 'high',
+    renewalAt: '2027-01-01',
+    renewalType: 'Annual renewal',
+    noticePeriodDays: 30,
+    autoRenewal: true,
+    notes: 'Renewal discussion required.',
+  });
+  await create(admin, 'services', {
+    clientId: hiddenClient,
+    ...plan,
+    name: 'Out of scope portfolio plan',
+  });
+  const scoped = await write(planner.get('/api/services/portfolio')).expect(
+    200,
+  );
+  expect(scoped.body).toMatchObject({
+    servicePlans: expect.any(Number),
+    activeAssignments: 3,
+    clientsReceiving: 1,
+    paused: 0,
+  });
+  expect(scoped.body.atRisk).toBeNull();
+  const activity = await planner
+    .get('/api/services/' + assigned.id + '/activity')
+    .expect(200);
+  expect(activity.body.some((item) => item.action === 'create')).toBe(true);
+  const all = await write(admin.get('/api/services/portfolio')).expect(200);
+  expect(all.body.activeAssignments).toBeGreaterThan(
+    scoped.body.activeAssignments,
+  );
+  expect(all.body.atRisk).toBeGreaterThanOrEqual(1);
+});
+
 it('stores complete reusable service metadata and prevents duplicate plan names or codes', async () => {
   const fields = {
     ...plan,

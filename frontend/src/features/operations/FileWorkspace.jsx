@@ -14,15 +14,17 @@ import {
   Badge,
   Card,
   FilterToolbar,
-  SearchInput,
+  DebouncedSearch,
   Select,
   SideDrawer,
   FilterSelect,
   TableDensityToggle,
+  Pagination,
+  StatCard,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
-import { fileFields, labels } from './definitions.js';
+import { documentFields, fileFields, labels } from './definitions.js';
 import {
   ActionNotice,
   apiLink,
@@ -37,6 +39,13 @@ import {
   urlWithScope,
   useAction,
 } from './shared.jsx';
+
+function fieldsFor(module, user) {
+  const fields = module === 'documents' ? documentFields : fileFields;
+  return module === 'documents' && !can(user, module, 'view_internal_notes')
+    ? fields.filter(({ name }) => name !== 'internalNotes')
+    : fields;
+}
 
 export function VersionLinks({
   module = 'files',
@@ -99,8 +108,9 @@ export function VersionLinks({
   );
 }
 
-function Upload({ path, scope, revision, after }) {
+function Upload({ path, scope, revision, after, module, user }) {
   const action = useAction(after);
+<<<<<<< HEAD
   const [selectedFile, setSelectedFile] = useState(null);
   const uploadLabel = scope ? 'File to upload' : 'New version';
   const dropzone = useDropzone({
@@ -117,6 +127,9 @@ function Upload({ path, scope, revision, after }) {
     },
     onDropAccepted: ([file]) => setSelectedFile(file),
   });
+=======
+  const fields = fieldsFor(module, user);
+>>>>>>> b5c4761b7c40f4fe0e69dc0339205e63faf7bc05
   function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -127,7 +140,7 @@ function Upload({ path, scope, revision, after }) {
     if (scope)
       data.set(
         'metadata',
-        JSON.stringify({ ...scopeOf(scope), ...formValues(form, fileFields) }),
+        JSON.stringify({ ...scopeOf(scope), ...formValues(form, fields) }),
       );
     void action.run(
       () => api.post(path, data),
@@ -140,6 +153,7 @@ function Upload({ path, scope, revision, after }) {
   }
   return (
     <form key={revision} className="grid gap-4" onSubmit={submit}>
+<<<<<<< HEAD
       {scope && <FormFields fields={fileFields} />}
       <Field label={uploadLabel} hint="Maximum file size is 8 MB.">
         <div
@@ -162,6 +176,19 @@ function Upload({ path, scope, revision, after }) {
             </small>
           </span>
         </div>
+=======
+      {scope && <FormFields fields={fields} />}
+      <Field
+        label={scope ? 'File to upload' : 'New version'}
+        hint="Maximum file size is 8 MB."
+      >
+        <Input
+          name="file"
+          type="file"
+          accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.docx,.xlsx,.pptx"
+          required
+        />
+>>>>>>> b5c4761b7c40f4fe0e69dc0339205e63faf7bc05
       </Field>
       <ActionNotice action={action} />
       <div>
@@ -246,7 +273,7 @@ function FileDetails({ module, record, revision, refresh, close, user }) {
       )}
       {editing && (
         <form className="grid gap-4" onSubmit={save}>
-          <FormFields fields={fileFields} record={record} />
+          <FormFields fields={fieldsFor(module, user)} record={record} />
           <Button variant="primary" disabled={action.busy}>
             Save details
           </Button>
@@ -273,8 +300,14 @@ export function FileWorkspace({
   const [uploading, setUploading] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [sort, setSort] = useState(
+    module === 'documents' ? 'expiry_asc' : 'updated_desc',
+  );
   const [typeFilter, setTypeFilter] = useState('all');
   const [sharingFilter, setSharingFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [view, setView] = useState('list');
   const [density, setDensity] = useState('compact');
   const [revision, setRevision] = useState(0);
@@ -300,25 +333,32 @@ export function FileWorkspace({
     : fixedClientId
       ? (scope ?? { clientId: fixedClientId })
       : scope;
-  const listQuery = urlWithScope('/' + module, recordScope);
-  const records = useResource(
-    showArchived
-      ? listQuery + (listQuery.includes('?') ? '&' : '?') + 'archived=true'
-      : listQuery,
-    revision,
-  );
+  const scopedList = urlWithScope('/' + module, recordScope);
+  const query = new URLSearchParams();
+  if (!embedded) {
+    query.set('page', String(page));
+    query.set('pageSize', String(pageSize));
+    query.set('sort', sort);
+    if (search.trim()) query.set('search', search.trim());
+    if (typeFilter !== 'all') query.set('category', typeFilter);
+    if (sharingFilter !== 'all')
+      query.set('shared', sharingFilter === 'shared' ? 'true' : 'false');
+    if (statusFilter !== 'all') query.set('status', statusFilter);
+    if (showArchived) query.set('archived', 'true');
+  }
+  const listQuery = query.size
+    ? scopedList + (scopedList.includes('?') ? '&' : '?') + query
+    : scopedList;
+  const records = useResource(listQuery, revision);
+  const overviewQuery = urlWithScope('/' + module + '/overview', recordScope);
+  const overview = useResource(overviewQuery, revision);
   const id = params.get('record');
   const selected = useResource(id ? '/' + module + '/' + id : null, revision);
-  const visibleRecords = (records.data ?? []).filter(
-    (record) =>
-      (!search ||
-        `${record.name} ${record.category ?? ''} ${(record.tags ?? []).join(' ')}`
-          .toLowerCase()
-          .includes(search.toLowerCase())) &&
-      (typeFilter === 'all' || record.category === typeFilter) &&
-      (sharingFilter === 'all' ||
-        (sharingFilter === 'shared' ? record.shared : !record.shared)),
-  );
+  const visibleRecords = Array.isArray(records.data)
+    ? records.data
+    : (records.data?.items ?? []);
+  const totalRecords = records.data?.total ?? visibleRecords.length;
+  const pages = Math.max(1, Math.ceil(totalRecords / pageSize));
   const open = (record) => {
     if (!embedded) return setParams(record ? { record } : {});
     const next = new URLSearchParams(params);
@@ -342,14 +382,80 @@ export function FileWorkspace({
         />
       )}
       <Notice error={options.error || selected.error} />
+      {!embedded && (
+        <section
+          className="grid items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4"
+          aria-label={`${labels[module]} summary`}
+        >
+          {module === 'documents' ? (
+            <>
+              <StatCard
+                label="Total documents"
+                value={overview.data?.total ?? 0}
+                icon={FileText}
+              />
+              <StatCard
+                label="Approved"
+                value={overview.data?.byStatus?.approved ?? 0}
+                icon={FileText}
+                tone="success"
+              />
+              <StatCard
+                label="Under review"
+                value={overview.data?.byStatus?.under_review ?? 0}
+                icon={FileText}
+                tone="warning"
+              />
+              <StatCard
+                label="Expiring in 30 days"
+                value={overview.data?.expiringSoon ?? 0}
+                icon={FileText}
+                tone="danger"
+              />
+            </>
+          ) : (
+            <>
+              <StatCard
+                label="Total files"
+                value={overview.data?.total ?? 0}
+                icon={FileText}
+              />
+              <StatCard
+                label="Deliverables"
+                value={overview.data?.deliverables ?? 0}
+                icon={FileText}
+                tone="info"
+              />
+              <StatCard
+                label="Recent uploads · 7 days"
+                value={overview.data?.recentUploads ?? 0}
+                icon={FileText}
+                tone="success"
+              />
+              <StatCard
+                label="Archived"
+                value={overview.data?.archived ?? 0}
+                icon={FileText}
+                tone="neutral"
+              />
+            </>
+          )}
+        </section>
+      )}
+      <Notice error={overview.error} />
       <FilterToolbar>
         <div className="flex flex-wrap items-end gap-3">
           {!embedded && (
-            <SearchInput
+            <DebouncedSearch
               aria-label="Search files"
-              placeholder="Search files"
+              placeholder={
+                module === 'documents' ? 'Search documents' : 'Search files'
+              }
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onSearch={(value) => {
+                setSearch(value);
+                setPage(1);
+              }}
               className="max-w-sm"
             />
           )}
@@ -372,14 +478,15 @@ export function FileWorkspace({
             label="Type"
             className="min-w-32"
             value={typeFilter}
-            onChange={(event) => setTypeFilter(event.target.value)}
+            onChange={(event) => {
+              setTypeFilter(event.target.value);
+              setPage(1);
+            }}
           >
             <option value="all">All types</option>
             {[
               ...new Set(
-                (records.data ?? [])
-                  .map((record) => record.category)
-                  .filter(Boolean),
+                visibleRecords.map((record) => record.category).filter(Boolean),
               ),
             ].map((type) => (
               <option key={type} value={type}>
@@ -391,7 +498,10 @@ export function FileWorkspace({
             label="Visibility"
             className="min-w-32"
             value={sharingFilter}
-            onChange={(event) => setSharingFilter(event.target.value)}
+            onChange={(event) => {
+              setSharingFilter(event.target.value);
+              setPage(1);
+            }}
           >
             <option value="all">All visibility</option>
             <option value="shared">Shared</option>
@@ -408,6 +518,41 @@ export function FileWorkspace({
             />
             Show archived
           </label>
+          {!embedded && module === 'documents' && (
+            <FilterSelect
+              label="Status"
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="all">All statuses</option>
+              {['draft', 'under_review', 'approved', 'expired'].map(
+                (status) => (
+                  <option key={status} value={status}>
+                    {status.replace('_', ' ')}
+                  </option>
+                ),
+              )}
+            </FilterSelect>
+          )}
+          {!embedded && (
+            <FilterSelect
+              label="Sort by"
+              value={sort}
+              onChange={(event) => {
+                setSort(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="updated_desc">Recently updated</option>
+              <option value="name_asc">Name</option>
+              {module === 'documents' && (
+                <option value="expiry_asc">Expiry date</option>
+              )}
+            </FilterSelect>
+          )}
           {can(user, module, 'create') && (
             <Button
               variant="primary"
@@ -464,6 +609,8 @@ export function FileWorkspace({
             <Upload
               path={'/' + module}
               scope={uploadScope}
+              module={module}
+              user={user}
               revision={scopeKey(uploadScope)}
               after={({ data }) => {
                 refresh();
@@ -473,13 +620,16 @@ export function FileWorkspace({
           )}
         </Card>
       )}
-      <LoadState resource={records} empty="No files match this scope." />
-      {records.data?.length > 0 && visibleRecords.length === 0 && (
+      <LoadState
+        resource={records}
+        empty={`No ${module === 'documents' ? 'documents' : 'files'} match this scope.`}
+      />
+      {totalRecords > 0 && visibleRecords.length === 0 && (
         <EmptyState>No files match these filters.</EmptyState>
       )}
       {!!visibleRecords.length && view === 'list' && (
         <Card
-          title={`Files and documents · ${visibleRecords.length}`}
+          title={`${module === 'documents' ? 'Documents' : 'Files and deliverables'} · ${totalRecords}`}
           action={<TableDensityToggle value={density} onChange={setDensity} />}
           className="shadow-sm"
         >
@@ -494,6 +644,8 @@ export function FileWorkspace({
                 <th scope="col">Uploaded by</th>
                 <th scope="col">Date</th>
                 <th scope="col">Visibility</th>
+                {module === 'documents' && <th scope="col">Status</th>}
+                {module === 'documents' && <th scope="col">Expiry</th>}
                 <th scope="col">Archive</th>
               </tr>
             </thead>
@@ -536,6 +688,24 @@ export function FileWorkspace({
                       {row.shared ? 'Shared' : 'Internal'}
                     </Badge>
                   </td>
+                  {module === 'documents' && (
+                    <td>
+                      <Badge
+                        tone={
+                          row.status === 'approved'
+                            ? 'success'
+                            : row.status === 'expired'
+                              ? 'danger'
+                              : row.status === 'under_review'
+                                ? 'warning'
+                                : 'neutral'
+                        }
+                      >
+                        {(row.status ?? 'draft').replace('_', ' ')}
+                      </Badge>
+                    </td>
+                  )}
+                  {module === 'documents' && <td>{row.expiryDate || '—'}</td>}
                   <td>
                     {row.archivedAt ? (
                       <Button
@@ -592,6 +762,36 @@ export function FileWorkspace({
               </span>
             </button>
           ))}
+        </div>
+      )}
+      {!embedded && totalRecords > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="m-0 text-xs text-text-secondary">
+            Showing {(page - 1) * pageSize + 1}–
+            {Math.min(page * pageSize, totalRecords)} of {totalRecords}
+          </p>
+          <div className="flex items-center gap-2">
+            <Field label="Rows per page">
+              <Select
+                value={pageSize}
+                onChange={(event) => {
+                  setPageSize(Number(event.target.value));
+                  setPage(1);
+                }}
+              >
+                <option value="10">10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </Select>
+            </Field>
+            <Pagination
+              page={page}
+              pages={pages}
+              onPageChange={setPage}
+              label={`${labels[module]} pages`}
+            />
+          </div>
         </div>
       )}
       <ActionNotice action={action} />

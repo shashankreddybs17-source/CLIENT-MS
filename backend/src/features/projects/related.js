@@ -28,7 +28,7 @@ export async function projectActivity(db, project, pagination) {
     outcome: 'success',
     $or: [
       {
-        module: { $in: ['projects', 'team'] },
+        module: { $in: ['projects', 'team', 'risks'] },
         clientId: project.clientId,
         projectId: project._id,
       },
@@ -53,6 +53,12 @@ export async function projectActivity(db, project, pagination) {
     ]),
   ]);
   const oldActions = { create: 'added', edit: 'changed', archive: 'archived' };
+  const riskActions = {
+    create: 'risk_added',
+    edit: 'risk_changed',
+    resolve: 'risk_resolved',
+    archive: 'risk_archived',
+  };
   // Items in pre-upgrade activity used the project module's generic action.
   const items = rows.map((entry) => {
     const { _id, action, actorId, module, recordId, details, createdAt } =
@@ -62,13 +68,17 @@ export async function projectActivity(db, project, pagination) {
       id: String(_id),
       module,
       action:
-        kind && oldActions[action] ? kind + '_' + oldActions[action] : action,
+        module === 'risks'
+          ? (riskActions[action] ?? action)
+          : kind && oldActions[action]
+            ? kind + '_' + oldActions[action]
+            : action,
       createdAt,
       actor: actors.get(String(actorId)) ?? null,
       subject:
         module === 'team'
           ? actors.get(String(details?.userId))
-          : (details?.name ?? itemName),
+          : (details?.name ?? details?.title ?? itemName),
       ...(action === 'status_change' && {
         from: details?.from,
         to: details?.to,

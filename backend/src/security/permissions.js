@@ -46,13 +46,14 @@ const serviceActions = [
   'history.view',
 ];
 const workActions = [...records, 'share'];
-const fileActions = [...records, 'export', 'share'];
+const fileActions = [...records, 'export', 'share', 'view_internal_notes'];
 
 export const permissions = {
   dashboard: view,
   clients: clientActions,
   services: serviceActions,
   projects: projectActions,
+  risks: ['view', 'create', 'edit', 'resolve', 'delete'],
   team: write,
   tasks: [
     ...records,
@@ -61,11 +62,12 @@ export const permissions = {
     'time.view_all',
     'comment',
     'follow',
+    'view_internal_notes',
   ],
   work: workActions,
   workTracker: ['view', 'scorecard.view', 'scorecard.publish'],
   calendar: [...records, 'team.view'],
-  approvals: [...write, 'approve'],
+  approvals: [...records, 'approve', 'export'],
   files: fileActions,
   messages: ['view', 'create'],
   requests: write,
@@ -128,8 +130,10 @@ export async function seedRoles(db) {
         'permissions.workTracker': { $each: permissions.workTracker },
         'permissions.clients': { $each: clientActions },
         'permissions.projects': { $each: projectActions },
+        'permissions.risks': { $each: permissions.risks },
         'permissions.calendar': { $each: permissions.calendar },
         'permissions.work': { $each: workActions },
+        'permissions.approvals': { $each: permissions.approvals },
         'permissions.files': { $each: fileActions },
         'permissions.documents': { $each: fileActions },
         'permissions.notifications': { $each: ['view', 'edit'] },

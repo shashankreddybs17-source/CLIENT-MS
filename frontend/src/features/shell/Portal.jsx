@@ -91,19 +91,9 @@ const SettingsWorkspace = lazy(() =>
     default: module.SettingsWorkspace,
   })),
 );
-const ApprovalActions = lazy(() =>
-  import('../operations/Workflows.jsx').then((module) => ({
-    default: module.ApprovalActions,
-  })),
-);
 const MeetingActions = lazy(() =>
   import('../operations/Workflows.jsx').then((module) => ({
     default: module.MeetingActions,
-  })),
-);
-const ReportActions = lazy(() =>
-  import('../operations/Workflows.jsx').then((module) => ({
-    default: module.ReportActions,
   })),
 );
 const RequestActions = lazy(() =>
@@ -139,6 +129,16 @@ const TaskDirectory = lazy(() =>
 const WorkTracker = lazy(() =>
   import('../work/WorkTracker.jsx').then((module) => ({
     default: module.WorkTracker,
+  })),
+);
+const ApprovalsWorkspace = lazy(() =>
+  import('../operations/ApprovalsWorkspace.jsx').then((module) => ({
+    default: module.ApprovalsWorkspace,
+  })),
+);
+const ReportsWorkspace = lazy(() =>
+  import('../operations/ReportsWorkspace.jsx').then((module) => ({
+    default: module.ReportsWorkspace,
   })),
 );
 
@@ -202,7 +202,13 @@ const pages = [
     icon: 'grid',
     View: Calendar,
   },
-  records('approvals', ApprovalActions),
+  {
+    key: 'approvals',
+    label: labels.approvals,
+    path: '/approvals',
+    icon: 'grid',
+    View: ApprovalsWorkspace,
+  },
   {
     key: 'files',
     label: labels.files,
@@ -219,7 +225,13 @@ const pages = [
     icon: 'projects',
     View: FileWorkspace,
   },
-  records('reports', ReportActions),
+  {
+    key: 'reports',
+    label: labels.reports,
+    path: '/reports',
+    icon: 'grid',
+    View: ReportsWorkspace,
+  },
   records('meetings', MeetingActions),
   {
     key: 'team',
