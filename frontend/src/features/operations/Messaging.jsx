@@ -1,6 +1,7 @@
 import api, { errorMessage } from '../../api/client.js';
 import { useState, useEffect } from 'react';
-import { Field, Notice, Button, Textarea, Card } from '../../components/ui.jsx';
+import { Field, Notice, Button, Card } from '../../components/ui.jsx';
+import { RichText, RichTextEditor } from '../../components/RichTextEditor.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
 import { VersionLinks } from './FileWorkspace.jsx';
@@ -43,6 +44,7 @@ export function Conversation({ record, user, refresh }) {
   const [history, setHistory] = useState({ items: [], more: true });
   const [loading, setLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
+  const [editor, setEditor] = useState(null);
   const path = '/messages/' + record.id;
   const posts = useResource(path + '/posts', revision);
   const linkedTasks = useResource(path + '/tasks', revision);
@@ -70,10 +72,21 @@ export function Conversation({ record, user, refresh }) {
   function send(event) {
     event.preventDefault();
     const form = event.currentTarget;
+    const body = editor?.getText().trim() ?? '';
+    if (!body) return;
+    const attachments = formValues(form, messageFields.slice(1));
     void action.run(
-      () => api.post(path + '/posts', formValues(form, messageFields)),
+      () =>
+        api.post(path + '/posts', {
+          ...attachments,
+          body,
+          content: editor.getJSON(),
+        }),
       'Message sent.',
-      () => form.reset(),
+      () => {
+        form.reset();
+        editor.commands.clearContent();
+      },
     );
   }
   function saveParticipants(event) {
@@ -149,7 +162,7 @@ export function Conversation({ record, user, refresh }) {
             <li key={item.id}>
               <strong>{item.author}</strong>
               <small>{showDate(item.createdAt)}</small>
-              <p className="whitespace-pre-wrap break-words">{item.body}</p>
+              <RichText content={item.content} fallback={item.body} />
               <LinkedTasksForMessage
                 item={item}
                 user={user}
@@ -169,7 +182,10 @@ export function Conversation({ record, user, refresh }) {
       {canPost && (
         <form className="grid gap-4" onSubmit={send}>
           <Field label="Write a group message">
-            <Textarea name="body" rows={3} maxLength={4000} required />
+            <RichTextEditor
+              label="Write a group message"
+              onReady={setEditor}
+            />
           </Field>
           {can(user, 'files', 'view') && (
             <FormFields fields={messageFields.slice(1)} lookups={lookups} />

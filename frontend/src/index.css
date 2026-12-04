@@ -189,6 +189,36 @@
 }
 
 @layer utilities {
+  .full-calendar-shell .fc {
+    @apply h-full font-sans text-sm text-text-body;
+  }
+
+  .full-calendar-shell .fc-theme-standard td,
+  .full-calendar-shell .fc-theme-standard th,
+  .full-calendar-shell .fc-theme-standard .fc-scrollgrid {
+    @apply border-border;
+  }
+
+  .full-calendar-shell .fc-col-header-cell {
+    @apply bg-page py-2 text-xs font-semibold text-text-secondary;
+  }
+
+  .full-calendar-shell .fc-daygrid-day-number {
+    @apply m-1 grid size-7 place-items-center rounded-full text-xs no-underline hover:bg-primary-soft;
+  }
+
+  .full-calendar-shell .fc-day-today {
+    @apply bg-primary-soft/40!;
+  }
+
+  .full-calendar-shell .fc-day-today .fc-daygrid-day-number {
+    @apply bg-primary text-white;
+  }
+
+  .full-calendar-shell .fc-event {
+    @apply cursor-pointer rounded-md border-0 bg-primary px-1.5 py-1 text-xs text-white shadow-sm;
+  }
+
   .sidebar-scrollbar-hidden {
     scrollbar-width: none;
     -ms-overflow-style: none;

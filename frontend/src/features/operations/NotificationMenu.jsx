@@ -13,6 +13,8 @@ import {
 import { useResource } from '../../components/useResource.js';
 import { labels } from './definitions.js';
 import { ActionNotice, showDate, useAction } from './shared.jsx';
+import { getSocket } from '../../realtime/socket.js';
+import { toast } from 'sonner';
 
 function destination(item) {
   if (item.module === 'clients') return '/clients/' + item.recordId;
@@ -38,11 +40,22 @@ export function NotificationMenu() {
   const unread = list.filter(({ readAt }) => !readAt).length;
 
   useEffect(() => {
+    const socket = getSocket();
+    const received = ({ title }) => {
+      setRevision((value) => value + 1);
+      if (title) toast.info(title);
+    };
+    socket.on('notification:new', received);
+    socket.connect();
     const timer = window.setInterval(
       () => setRevision((value) => value + 1),
       15000,
     );
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      socket.off('notification:new', received);
+      socket.disconnect();
+    };
   }, []);
 
   return (
@@ -125,6 +138,7 @@ export function NotificationMenu() {
                     () =>
                       api.put('/notifications/preferences', {
                         inApp: data.has('inApp'),
+                        email: data.has('email'),
                         disabledModules: modules.filter(
                           (module) => !data.has(module),
                         ),
@@ -140,6 +154,14 @@ export function NotificationMenu() {
                     defaultChecked={preferences.data.inApp}
                   />
                   In-app notifications
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <Input
+                    type="checkbox"
+                    name="email"
+                    defaultChecked={preferences.data.email}
+                  />
+                  Email notifications
                 </label>
                 <Field label="Modules to notify me about">
                   <div className="grid gap-1 sm:grid-cols-2">

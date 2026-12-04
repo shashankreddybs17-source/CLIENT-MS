@@ -2,7 +2,12 @@ import 'dotenv/config';
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { initializeDatabase, openDatabase } from './db/database.js';
-import { startWorkspaceJobs } from './features/operations/reminders.js';
+import {
+  reconcileWorkspaceJobs,
+  startWorkspaceJobs,
+} from './features/operations/reminders.js';
+import { attachRealtime } from './realtime.js';
+import { createIntegrations } from './services/integrations.js';
 
 async function main() {
   const config = readConfig();
@@ -10,11 +15,17 @@ async function main() {
   try {
     await initializeDatabase(connection.db);
     const app = createApp({ db: connection.db, config });
+    const integrations = createIntegrations(config);
     let stopJobs;
+    let stopRealtime;
     let stopping;
     const server = app.listen(config.port, config.host);
-    server.once('listening', () => {
-      stopJobs = startWorkspaceJobs(connection.db);
+    server.once('listening', async () => {
+      const usingRedisJobs = await integrations.startJobs((workerId) =>
+        reconcileWorkspaceJobs(connection.db, `bullmq-${workerId}`),
+      );
+      if (!usingRedisJobs) stopJobs = startWorkspaceJobs(connection.db);
+      stopRealtime = await attachRealtime(server, config, connection.db);
       console.log('API listening on http://' + config.host + ':' + config.port);
     });
     server.once('error', (error) => {
@@ -37,6 +48,8 @@ async function main() {
           );
         }
         await stopJobs?.();
+        await stopRealtime?.();
+        await integrations.close();
         await connection.close();
       })();
       stopping.catch((error) => {

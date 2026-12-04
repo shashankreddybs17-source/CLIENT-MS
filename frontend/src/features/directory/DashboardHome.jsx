@@ -43,6 +43,22 @@ import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
 import { humanize, taskStatuses } from '../operations/definitions.js';
 import { showDate } from '../operations/shared.jsx';
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { projectStatuses } from '../projects/ProjectForm.jsx';
 import { DashboardModeCard } from './DashboardModeCard.jsx';
 
@@ -62,6 +78,53 @@ const widgetLabels = {
   actionCenter: 'Action center',
   activity: 'Recent activity',
 };
+
+/* dnd-kit exposes callback refs and mutable transform helpers by design. */
+/* eslint-disable react-hooks/refs */
+function SortableWidgetOption({ id, enabled, onToggle, move, order }) {
+  const sortable = useSortable({ id });
+  return (
+    <label
+      ref={sortable.setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      className={`flex min-h-10 items-center gap-3 rounded-lg border border-border px-3 ${sortable.isDragging ? 'z-10 bg-white shadow-lg' : ''}`}
+    >
+      <button
+        type="button"
+        aria-label={`Drag ${widgetLabels[id]}`}
+        className="cursor-grab touch-none text-muted active:cursor-grabbing"
+        {...sortable.attributes}
+        {...sortable.listeners}
+      >
+        â‹®â‹®
+      </button>
+      <Input type="checkbox" checked={enabled} onChange={onToggle} />
+      <span className="flex-1 text-sm">{widgetLabels[id]}</span>
+      <Button
+        type="button"
+        variant="quiet"
+        aria-label={`Move ${widgetLabels[id]} up`}
+        disabled={order.indexOf(id) <= 0}
+        onClick={() => move(id, -1)}
+      >
+        â†‘
+      </Button>
+      <Button
+        type="button"
+        variant="quiet"
+        aria-label={`Move ${widgetLabels[id]} down`}
+        disabled={order.indexOf(id) >= order.length - 1}
+        onClick={() => move(id, 1)}
+      >
+        â†“
+      </Button>
+    </label>
+  );
+}
+/* eslint-enable react-hooks/refs */
 const analyticsLabels = {
   deadlines: 'Upcoming deadlines',
   tasks: 'Task distribution',
@@ -898,6 +961,10 @@ function statLink(label) {
 }
 
 export function DashboardHome({ user }) {
+  const dragSensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const [revision, setRevision] = useState(0);
   const [draftFilters, setDraftFilters] = useState({
     clientId: '',
@@ -986,16 +1053,6 @@ export function DashboardHome({ user }) {
       const next = index + delta;
       if (next < 0 || next >= order.length) return current;
       [order[index], order[next]] = [order[next], order[index]];
-      return { ...current, widgetOrder: order };
-    });
-  }
-  function moveWidgetTo(id, targetId) {
-    setDraftPreferences((current) => {
-      const order = [...current.widgetOrder];
-      const from = order.indexOf(id);
-      const to = order.indexOf(targetId);
-      if (from < 0 || to < 0 || from === to) return current;
-      order.splice(to, 0, order.splice(from, 1)[0]);
       return { ...current, widgetOrder: order };
     });
   }
@@ -2438,28 +2495,40 @@ export function DashboardHome({ user }) {
                 <legend className="mb-2 text-sm font-semibold">
                   Operational widgets
                 </legend>
-                {(preferenceOptions?.widgets ?? []).map((id) => (
-                  <label
-                    key={id}
-                    draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData('text/plain', id);
-                      event.dataTransfer.effectAllowed = 'move';
-                    }}
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      moveWidgetTo(
-                        event.dataTransfer.getData('text/plain'),
-                        id,
-                      );
-                    }}
-                    className="flex min-h-10 items-center gap-3 rounded-lg border border-border px-3"
+                <DndContext
+                  sensors={dragSensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={({ active, over }) => {
+                    if (!over || active.id === over.id) return;
+                    setDraftPreferences((current) => {
+                      const from = current.widgetOrder.indexOf(active.id);
+                      const to = current.widgetOrder.indexOf(over.id);
+                      if (from < 0 || to < 0) return current;
+                      return {
+                        ...current,
+                        widgetOrder: arrayMove(current.widgetOrder, from, to),
+                      };
+                    });
+                  }}
+                >
+                  <SortableContext
+                    items={draftPreferences.widgetOrder}
+                    strategy={verticalListSortingStrategy}
                   >
-                    <Input
-                      type="checkbox"
-                      checked={draftPreferences.widgets.includes(id)}
-                      onChange={() =>
+                {(preferenceOptions?.widgets ?? [])
+                  .toSorted(
+                    (left, right) =>
+                      draftPreferences.widgetOrder.indexOf(left) -
+                      draftPreferences.widgetOrder.indexOf(right),
+                  )
+                  .map((id) => (
+                  <SortableWidgetOption
+                    key={id}
+                    id={id}
+                    enabled={draftPreferences.widgets.includes(id)}
+                    order={draftPreferences.widgetOrder}
+                    move={moveWidget}
+                    onToggle={() =>
                         setDraftPreferences((value) => ({
                           ...value,
                           widgets: value.widgets.includes(id)
@@ -2467,8 +2536,8 @@ export function DashboardHome({ user }) {
                             : [...value.widgets, id],
                         }))
                       }
-                    />
-                    <span className="flex-1 text-sm">{widgetLabels[id]}</span>
+                  >
+                    <span className="hidden">{widgetLabels[id]}</span>
                     <Button
                       type="button"
                       variant="quiet"
@@ -2490,8 +2559,10 @@ export function DashboardHome({ user }) {
                     >
                       â†“
                     </Button>
-                  </label>
+                  </SortableWidgetOption>
                 ))}
+                  </SortableContext>
+                </DndContext>
               </fieldset>
               <fieldset className="grid gap-2">
                 <legend className="mb-2 text-sm font-semibold">

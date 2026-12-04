@@ -1,6 +1,7 @@
 import { HttpError } from '../http.js';
 import { audit } from './audit.js';
 import { grants } from './permissions.js';
+import { buildAbility } from './ability.js';
 
 export async function deny(db, request, module, action, recordId) {
   await audit(db, request, { action, module, recordId, outcome: 'denied' });
@@ -14,9 +15,10 @@ export function requirePermission(
   { adminOnly = false } = {},
 ) {
   return async (request, _response, next) => {
-    const { user, role } = request.auth;
+    const { user } = request.auth;
+    request.ability ??= buildAbility(request.auth);
     if (
-      !grants(role, module, action) ||
+      !request.ability.can(action, module) ||
       (adminOnly && user.userType !== 'admin')
     ) {
       await deny(db, request, module, action);

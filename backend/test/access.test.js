@@ -225,7 +225,7 @@ describe('admin and staff access', () => {
       .send({ roleId: adminRole })
       .expect(400);
     const stored = await db.collection('users').findOne({ email: staffEmail });
-    expect(stored.passwordHash).toMatch(/^\$argon2id\$/);
+    expect(stored.passwordHash).toMatch(/^\$2[aby]\$/);
     expect(stored.passwordHash).not.toContain(temporaryPassword);
     const signedIn = await login(staff, staffEmail, temporaryPassword).expect(
       200,

@@ -63,6 +63,9 @@ import {
   weekdayInZone,
   zonedDateTimeToInstant,
 } from './calendarTime.js';
+import FullCalendar from '@fullcalendar/react';
+import dayGridPlugin from '@fullcalendar/daygrid';
+import interactionPlugin from '@fullcalendar/interaction';
 
 const viewOptions = [
   ['month', 'Month'],
@@ -693,6 +696,79 @@ function LocalCalendarGrid({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function FullCalendarMonth({
+  month,
+  timeZone,
+  weekStartsOn,
+  selected,
+  embedded,
+  entries,
+  onChoose,
+  onCreate,
+  onDrop,
+  user,
+}) {
+  if (!Array.isArray(entries))
+    return (
+      <LocalCalendarGrid
+        month={month}
+        timeZone={timeZone}
+        weekStartsOn={weekStartsOn}
+        selected={selected}
+        embedded={embedded}
+        events={() => []}
+        onChoose={onChoose}
+        onCreate={onCreate}
+        onDrop={onDrop}
+        user={user}
+      />
+    );
+  const events = entries.map((item) => ({
+    id: item.eventKey ?? `${item.module}:${item.id}:${item.type}`,
+    title: item.name,
+    start: item.startsAt,
+    end: item.endsAt ?? undefined,
+    allDay: Boolean(item.allDay),
+    editable:
+      can(user, item.module, 'edit') &&
+      ['calendar', 'meetings'].includes(item.module),
+    classNames: [`calendar-source-${String(item.type).replaceAll(' ', '-')}`],
+    extendedProps: { item },
+  }));
+  return (
+    <div
+      className={`full-calendar-shell min-h-0 flex-1 overflow-auto rounded-2xl border border-border bg-white p-2 ${embedded ? 'min-h-[580px]' : ''}`}
+      data-selected-date={selected}
+    >
+      <FullCalendar
+        key={`${dateKey(month, timeZone)}:${weekStartsOn}:${timeZone}`}
+        plugins={[dayGridPlugin, interactionPlugin]}
+        initialView="dayGridMonth"
+        initialDate={month}
+        headerToolbar={false}
+        firstDay={weekStartsOn}
+        fixedWeekCount
+        height="100%"
+        dayMaxEvents={3}
+        events={events}
+        editable
+        eventClick={({ event }) =>
+          onChoose({ item: event.extendedProps.item })
+        }
+        dateClick={({ date }) => {
+          if (can(user, 'calendar', 'create')) onCreate(date);
+          else onChoose({ date });
+        }}
+        eventDrop={({ event, revert }) => {
+          const item = event.extendedProps.item;
+          if (!item?.eventKey || !event.start) return revert();
+          void onDrop(item.eventKey, dateKey(event.start, timeZone));
+        }}
+      />
     </div>
   );
 }
@@ -2423,13 +2499,13 @@ export function Calendar({ user, fixedClientId = null, embedded = false }) {
           <div className="grid min-h-0 min-w-0 flex-1 gap-4 overflow-hidden xl:grid-cols-[minmax(0,1fr)_300px]">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {activeView === 'month' && (
-                <LocalCalendarGrid
+                <FullCalendarMonth
                   month={cursor}
                   timeZone={timeZone}
                   weekStartsOn={currentPreferences.weekStartsOn}
                   selected={selectedDay}
                   embedded={embedded}
-                  events={eventsFor}
+                  entries={visibleEntries}
                   onChoose={chooseGrid}
                   onDrop={(id, date) => {
                     const item = entries.find((entry) => entry.eventKey === id);

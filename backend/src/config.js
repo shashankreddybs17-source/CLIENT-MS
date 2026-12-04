@@ -10,6 +10,13 @@ const schema = z.object({
     .transform((value) => new URL(value).origin),
   MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017'),
   MONGODB_DATABASE: z.string().min(1).default('client_management'),
+  JWT_SECRET: z.string().min(32).default('development-only-change-this-secret'),
+  REDIS_URL: z.string().url().optional(),
+  SMTP_URL: z.string().url().optional(),
+  MAIL_FROM: z.string().email().optional(),
+  IMAGEKIT_PUBLIC_KEY: z.string().optional(),
+  IMAGEKIT_PRIVATE_KEY: z.string().optional(),
+  IMAGEKIT_URL_ENDPOINT: z.string().url().optional(),
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
     .default('development'),
@@ -30,6 +37,13 @@ export function readConfig(env = process.env) {
     CLIENT_URL,
     MONGODB_URI,
     MONGODB_DATABASE,
+    JWT_SECRET,
+    REDIS_URL,
+    SMTP_URL,
+    MAIL_FROM,
+    IMAGEKIT_PUBLIC_KEY,
+    IMAGEKIT_PRIVATE_KEY,
+    IMAGEKIT_URL_ENDPOINT,
     NODE_ENV,
   } = values.data;
   return {
@@ -39,6 +53,18 @@ export function readConfig(env = process.env) {
     clientOrigin: CLIENT_URL,
     mongoUri: MONGODB_URI,
     databaseName: MONGODB_DATABASE,
+    jwtSecret: JWT_SECRET,
+    redisUrl: REDIS_URL,
+    smtpUrl: SMTP_URL,
+    mailFrom: MAIL_FROM,
+    imagekit:
+      IMAGEKIT_PUBLIC_KEY && IMAGEKIT_PRIVATE_KEY && IMAGEKIT_URL_ENDPOINT
+        ? {
+            publicKey: IMAGEKIT_PUBLIC_KEY,
+            privateKey: IMAGEKIT_PRIVATE_KEY,
+            urlEndpoint: IMAGEKIT_URL_ENDPOINT,
+          }
+        : null,
     secureCookies: NODE_ENV === 'production',
   };
 }

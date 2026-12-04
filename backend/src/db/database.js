@@ -1,19 +1,20 @@
-import { MongoClient } from 'mongodb';
+import mongoose from 'mongoose';
 import { seedRoles } from '../security/permissions.js';
 import { initializeProjectItems } from '../features/projects/storage.js';
 import { initializeServiceAutomation } from '../features/services/scheduling.js';
 
 export async function openDatabase(config) {
-  const client = new MongoClient(config.mongoUri, {
+  const connection = mongoose.createConnection(config.mongoUri, {
+    dbName: config.databaseName,
     serverSelectionTimeoutMS: 5000,
   });
   try {
-    await client.connect();
-    const db = client.db(config.databaseName);
+    await connection.asPromise();
+    const db = connection.db;
     await db.command({ ping: 1 });
-    return { db, close: () => client.close() };
+    return { db, mongoose: connection, close: () => connection.close() };
   } catch (error) {
-    await client.close();
+    await connection.close().catch(() => undefined);
     throw error;
   }
 }

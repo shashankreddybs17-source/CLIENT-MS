@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
+import { Provider, useDispatch, useSelector } from 'react-redux';
 import api, { errorMessage } from './api/client.js';
 import { AuthScreen } from './features/auth/AuthScreen.jsx';
 import { Portal } from './features/shell/Portal.jsx';
 import { ConfirmationHost, Notice } from './components/ui.jsx';
+import { sessionEnded, sessionFailed, sessionLoaded } from './store/authSlice.js';
+import { store } from './store/index.js';
 
-function App() {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+function AppContent() {
+  const dispatch = useDispatch();
+  const { user, status, error } = useSelector((state) => state.auth);
 
   const loadSession = useCallback(
     (signal) =>
@@ -15,43 +17,38 @@ function App() {
         .get('/auth/me', { signal })
         .then(({ data }) => {
           if (!signal?.aborted) {
-            setUser(data);
-            setError('');
+            dispatch(sessionLoaded(data));
           }
         })
         .catch((failure) => {
           if (signal?.aborted) return;
-          if (failure.response?.status === 401) setUser(null);
-          else setError(errorMessage(failure));
-        })
-        .finally(() => {
-          if (!signal?.aborted) setLoading(false);
+          if (failure.response?.status === 401) dispatch(sessionEnded());
+          else dispatch(sessionFailed(errorMessage(failure)));
         }),
-    [],
+    [dispatch],
   );
 
   useEffect(() => {
     const controller = new AbortController();
-    const clear = () => setUser(null);
+    const clear = () => dispatch(sessionEnded());
     window.addEventListener('portal:session-ended', clear);
     void loadSession(controller.signal);
     return () => {
       controller.abort();
       window.removeEventListener('portal:session-ended', clear);
     };
-  }, [loadSession]);
+  }, [dispatch, loadSession]);
 
   async function signOut() {
     try {
       await api.post('/auth/logout', null, { skipRefresh: true });
-      setUser(null);
-      setError('');
+      dispatch(sessionEnded());
     } catch (failure) {
-      setError(errorMessage(failure));
+      dispatch(sessionFailed(errorMessage(failure)));
     }
   }
 
-  if (loading)
+  if (status === 'checking')
     return (
       <main
         className="grid min-h-dvh place-items-center text-muted"
@@ -73,13 +70,21 @@ function App() {
         <AuthScreen
           key={user?.id ?? 'login'}
           changing={!!user}
-          onUser={setUser}
+          onUser={(value) => dispatch(sessionLoaded(value))}
           onSignOut={signOut}
         />
       ) : (
         <Portal user={user} onSignOut={signOut} loadSession={loadSession} />
       )}
     </>
+  );
+}
+
+function App() {
+  return (
+    <Provider store={store}>
+      <AppContent />
+    </Provider>
   );
 }
 

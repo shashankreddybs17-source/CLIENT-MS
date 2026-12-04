@@ -1,6 +1,11 @@
 import api from '../../api/client.js';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { getCoreRowModel, useReactTable } from '@tanstack/react-table';
+import { format, isBefore, parseISO, startOfDay } from 'date-fns';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
 import {
   Building2,
   CheckCircle2,
@@ -137,16 +142,35 @@ function ClientPageControls({
 function BulkHandover({ close }) {
   const options = useResource('/client-handover/options');
   const action = useAction(close);
-  async function submit(event) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
+  const handoverSchema = useMemo(
+    () =>
+      z
+        .object({
+          fromStaffId: z.string().min(1, 'Choose the current owner.'),
+          toStaffId: z.string().min(1, 'Choose the new owner.'),
+          reason: z.string().trim().min(1, 'Enter a reason.').max(1000),
+          reassignOpenTasks: z.boolean().default(false),
+        })
+        .refine((value) => value.fromStaffId !== value.toStaffId, {
+          message: 'Choose two different staff members.',
+          path: ['toStaffId'],
+        }),
+    [],
+  );
+  const form = useForm({
+    resolver: zodResolver(handoverSchema),
+    defaultValues: {
+      fromStaffId: '',
+      toStaffId: '',
+      reason: '',
+      reassignOpenTasks: false,
+    },
+  });
+  async function submit(values) {
     await action.run(
       () =>
         api.post('/client-handover', {
-          fromStaffId: values.get('fromStaffId'),
-          toStaffId: values.get('toStaffId'),
-          reason: values.get('reason'),
-          reassignOpenTasks: values.has('reassignOpenTasks'),
+          ...values,
         }),
       'Client ownership handed over.',
     );
@@ -157,10 +181,10 @@ function BulkHandover({ close }) {
       open
       onClose={close}
     >
-      <form className="grid gap-4" onSubmit={submit}>
+      <form className="grid gap-4" onSubmit={form.handleSubmit(submit)}>
         <Notice error={options.error} />
         <Field label="Current account owner">
-          <Select name="fromStaffId" required>
+          <Select {...form.register('fromStaffId')}>
             <option value="">Choose current owner</option>
             {options.data?.staff.map((person) => (
               <option key={person.id} value={person.id}>
@@ -170,7 +194,7 @@ function BulkHandover({ close }) {
           </Select>
         </Field>
         <Field label="New account owner">
-          <Select name="toStaffId" required>
+          <Select {...form.register('toStaffId')}>
             <option value="">Choose new owner</option>
             {options.data?.staff.map((person) => (
               <option key={person.id} value={person.id}>
@@ -180,12 +204,15 @@ function BulkHandover({ close }) {
           </Select>
         </Field>
         <Field label="Reason">
-          <Input name="reason" required maxLength={1000} />
+          <Input {...form.register('reason')} maxLength={1000} />
         </Field>
         <label className="flex items-center gap-2">
-          <Input name="reassignOpenTasks" type="checkbox" />
+          <Input {...form.register('reassignOpenTasks')} type="checkbox" />
           Reassign open client tasks
         </label>
+        {Object.values(form.formState.errors)[0]?.message && (
+          <Notice error={Object.values(form.formState.errors)[0].message} />
+        )}
         <ActionNotice action={action} />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" type="button" onClick={close}>
@@ -328,6 +355,39 @@ export function ClientDirectory({ user }) {
     setCreatingDirty(false);
   };
   const { items, total, pageSize: resultPageSize } = directory.data ?? {};
+  const clientRows = items ?? [];
+  const tableColumns = useMemo(
+    () => [
+      { id: 'company', accessorKey: 'name' },
+      { id: 'clientRef', accessorKey: 'clientRef' },
+      { id: 'type', accessorKey: 'clientType' },
+      { id: 'priority', accessorKey: 'priority' },
+      { id: 'industry', accessorKey: 'industry' },
+      { id: 'health', accessorFn: (client) => client.health?.score },
+      { id: 'status', accessorKey: 'status' },
+      { id: 'owner', accessorKey: 'ownerName' },
+      { id: 'services', accessorKey: 'serviceCount' },
+      { id: 'projects', accessorKey: 'projectCount' },
+      { id: 'activity', accessorKey: 'lastActivityAt' },
+      { id: 'followUp', accessorKey: 'nextFollowUpAt' },
+      { id: 'actions' },
+    ],
+    [],
+  );
+  // TanStack Table intentionally returns mutable table helpers.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const clientTable = useReactTable({
+    data: clientRows,
+    columns: tableColumns,
+    getCoreRowModel: getCoreRowModel(),
+    getRowId: (client) => client.id,
+    manualPagination: true,
+    pageCount: Math.max(
+      1,
+      Math.ceil((total ?? 0) / (resultPageSize ?? pageSize)),
+    ),
+    state: { pagination: { pageIndex: page - 1, pageSize } },
+  });
   const selectedCountTab =
     status === 'archived'
       ? 'archived'
@@ -1735,9 +1795,11 @@ export function ClientDirectory({ user }) {
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
+              {clientTable.getRowModel().rows.map((row) => {
+                const item = row.original;
+                return (
                 <tr
-                  key={item.id}
+                  key={row.id}
                   tabIndex={0}
                   className="cursor-pointer"
                   onClick={(event) => {
@@ -1899,16 +1961,16 @@ export function ClientDirectory({ user }) {
                     <td
                       className={
                         item.nextFollowUpAt &&
-                        item.nextFollowUpAt <
-                          new Date().toISOString().slice(0, 10)
+                        isBefore(
+                          parseISO(item.nextFollowUpAt),
+                          startOfDay(new Date()),
+                        )
                           ? 'font-medium text-danger'
                           : ''
                       }
                     >
                       {item.nextFollowUpAt
-                        ? new Date(
-                            `${item.nextFollowUpAt}T00:00:00`,
-                          ).toLocaleDateString()
+                        ? format(parseISO(item.nextFollowUpAt), 'PP')
                         : '—'}
                     </td>
                   )}
@@ -1918,7 +1980,7 @@ export function ClientDirectory({ user }) {
                   {visibleColumns.includes('activity') && (
                     <td>
                       {item.lastActivityAt
-                        ? new Date(item.lastActivityAt).toLocaleDateString()
+                        ? format(parseISO(item.lastActivityAt), 'PP')
                         : '—'}
                     </td>
                   )}
@@ -2013,7 +2075,8 @@ export function ClientDirectory({ user }) {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </Table>
           <ClientPageControls

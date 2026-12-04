@@ -1,14 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import { HttpError } from '../../http.js';
 import { audit } from '../../security/audit.js';
 
-const accessTtl = 10 * 60 * 1000;
+const accessTtl = 15 * 60 * 1000;
 const refreshTtl = 7 * 24 * 60 * 60 * 1000;
 // Bound the size of a token family while retaining every rotated digest.
 const maxRefreshHistory = 4096;
 const accessCookie = 'portal_access';
 const refreshCookie = 'portal_refresh';
-const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const refreshTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 // Legacy sessions that already rotated have an incomplete replay history.
 const completeRefreshHistory = {
   $or: [
@@ -22,15 +23,25 @@ const hash = (token) => createHash('sha256').update(token).digest('hex');
 export const unauthenticated = () =>
   new HttpError(401, 'Sign in to continue.', 'UNAUTHENTICATED');
 
-function tokenDigest(request, key) {
+function tokenDigest(request, key, pattern = refreshTokenPattern) {
   const value = request.cookies[key];
-  return typeof value === 'string' && tokenPattern.test(value)
+  return typeof value === 'string' && pattern.test(value)
     ? hash(value)
     : null;
 }
 
-function tokens() {
-  const access = randomToken();
+function tokens(config, user) {
+  const secret = config.jwtSecret ?? 'development-only-change-this-secret';
+  const access = jwt.sign(
+    { sub: user._id.toHexString(), ver: user.securityVersion },
+    secret,
+    {
+      expiresIn: '15m',
+      audience: 'client-management',
+      issuer: 'client-management-api',
+      jwtid: randomToken(),
+    },
+  );
   const refresh = randomToken();
   return {
     access,
@@ -63,7 +74,7 @@ export function clearCookies(response, config) {
 }
 
 export async function createSession(db, response, config, user) {
-  const issued = tokens();
+  const issued = tokens(config, user);
   const now = Date.now();
   const session = {
     userId: user._id,
@@ -93,21 +104,27 @@ async function sessionUser(db, session) {
   return { user, role };
 }
 
+export async function authenticateAccessToken(db, token) {
+  if (typeof token !== 'string' || !token) throw unauthenticated();
+  const now = new Date();
+  const session = await db.collection('sessions').findOne(
+    {
+      accessHash: hash(token),
+      accessExpiresAt: { $gt: now },
+      refreshExpiresAt: { $gt: now },
+      ...completeRefreshHistory,
+    },
+    { projection: { userId: 1, securityVersion: 1 } },
+  );
+  return sessionUser(db, session);
+}
+
 export function authenticate(db, { allowPasswordChange = false } = {}) {
   return async (request, _response, next) => {
-    const accessHash = tokenDigest(request, accessCookie);
+    const rawAccess = request.cookies[accessCookie] ?? request.get('Authorization')?.replace(/^Bearer\s+/i, '');
+    const accessHash = typeof rawAccess === 'string' ? hash(rawAccess) : null;
     if (!accessHash) throw unauthenticated();
-    const now = new Date();
-    const session = await db.collection('sessions').findOne(
-      {
-        accessHash,
-        accessExpiresAt: { $gt: now },
-        refreshExpiresAt: { $gt: now },
-        ...completeRefreshHistory,
-      },
-      { projection: { userId: 1, securityVersion: 1 } },
-    );
-    request.auth = await sessionUser(db, session);
+    request.auth = await authenticateAccessToken(db, rawAccess);
     if (!allowPasswordChange && request.auth.user.mustChangePassword) {
       await audit(db, request, {
         action: 'protected_request',
@@ -162,7 +179,7 @@ export async function refreshSession(db, request, response, config) {
     clearCookies(response, config);
     throw unauthenticated();
   }
-  const issued = tokens();
+  const issued = tokens(config, auth.user);
   const updated = await sessions.findOneAndUpdate(
     { _id: session._id, refreshHash, refreshExpiresAt: { $gt: now } },
     {

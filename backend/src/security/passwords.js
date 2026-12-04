@@ -1,21 +1,20 @@
 import { randomBytes } from 'node:crypto';
-import { argon2id, hash, verify } from 'argon2';
+import { verify as verifyArgon } from 'argon2';
+import bcrypt from 'bcrypt';
 
 export const hashPassword = (password) =>
-  hash(password, {
-    type: argon2id,
-    memoryCost: 19456,
-    timeCost: 2,
-    parallelism: 1,
-  });
+  bcrypt.hash(password, 12);
 
 let fallbackHash;
 
 export async function checkPassword(password, passwordHash) {
   if (!passwordHash) {
     fallbackHash ??= hashPassword(randomBytes(32).toString('base64url'));
-    await verify(await fallbackHash, password);
+    await bcrypt.compare(password, await fallbackHash);
     return false;
   }
-  return verify(passwordHash, password);
+  if (passwordHash.startsWith('$argon2')) {
+    return verifyArgon(passwordHash, password);
+  }
+  return bcrypt.compare(password, passwordHash);
 }

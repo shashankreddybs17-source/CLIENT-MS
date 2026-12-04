@@ -460,6 +460,36 @@ export async function runDueJob(db, workerId, now = new Date()) {
   return true;
 }
 
+export async function reconcileWorkspaceJobs(
+  db,
+  workerPrefix = randomUUID(),
+  warn = () => undefined,
+) {
+  const now = new Date();
+  await materializeTasks(db, now);
+  await materializeCalendarEvents(db, now);
+  await enqueueMeetingReminders(db, now);
+  await enqueueCalendarReminders(db, now);
+  await enqueueClientAssetExpiryReminders(db, now);
+  await enqueueClientGoalSnapshots(db, now);
+  await enqueueClientContractReminders(db, now);
+  await enqueueProjectSnapshots(db, now);
+  await enqueueServiceScheduleJobs(db, now);
+  await enqueueScorecardJobs(db, now);
+  const jobs = db.collection(queueName);
+  await jobs.deleteMany({
+    status: { $in: ['done', 'failed'] },
+    updatedAt: { $lte: new Date(now.getTime() - 14 * 24 * 60 * minute) },
+  });
+  for (let index = 0; index < 8; index += 1) {
+    try {
+      if (!(await runDueJob(db, workerPrefix + '-' + index, now))) break;
+    } catch (error) {
+      warn(error);
+    }
+  }
+}
+
 export function startWorkspaceJobs(db) {
   const workerPrefix = randomUUID();
   let running;
@@ -467,32 +497,12 @@ export function startWorkspaceJobs(db) {
   let lastWarning = 0;
 
   async function reconcile() {
-    const now = new Date();
-    await materializeTasks(db, now);
-    await materializeCalendarEvents(db, now);
-    await enqueueMeetingReminders(db, now);
-    await enqueueCalendarReminders(db, now);
-    await enqueueClientAssetExpiryReminders(db, now);
-    await enqueueClientGoalSnapshots(db, now);
-    await enqueueClientContractReminders(db, now);
-    await enqueueProjectSnapshots(db, now);
-    await enqueueServiceScheduleJobs(db, now);
-    await enqueueScorecardJobs(db, now);
-    const jobs = db.collection(queueName);
-    await jobs.deleteMany({
-      status: { $in: ['done', 'failed'] },
-      updatedAt: { $lte: new Date(now.getTime() - 14 * 24 * 60 * minute) },
-    });
-    for (let index = 0; index < 8; index += 1) {
-      try {
-        if (!(await runDueJob(db, workerPrefix + '-' + index, now))) break;
-      } catch (error) {
-        if (Date.now() - lastWarning > 30_000) {
-          console.warn('Scheduled job will be retried:', error.name);
-          lastWarning = Date.now();
-        }
+    await reconcileWorkspaceJobs(db, workerPrefix, (error) => {
+      if (Date.now() - lastWarning > 30_000) {
+        console.warn('Scheduled job will be retried:', error.name);
+        lastWarning = Date.now();
       }
-    }
+    });
   }
 
   function tick() {

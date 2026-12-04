@@ -3,7 +3,9 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
+import hpp from 'hpp';
 import morgan from 'morgan';
+import swaggerUi from 'swagger-ui-express';
 import { readConfig } from './config.js';
 import { handleErrors, HttpError } from './http.js';
 import healthRouter from './routes/health.js';
@@ -30,6 +32,17 @@ import { settingsRoutes } from './features/operations/settings.js';
 import { workflowRoutes } from './features/operations/workflows.js';
 import { workTrackerRoutes } from './features/operations/work-tracker.js';
 import { taskExtensionRoutes } from './features/operations/task-extensions.js';
+import { openapi } from './openapi.js';
+
+function rejectMongoOperators(value) {
+  if (!value || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value)) {
+    if (key.startsWith('$') || key.includes('.')) {
+      throw new HttpError(400, 'Invalid request field.', 'INVALID_INPUT');
+    }
+    rejectMongoOperators(child);
+  }
+}
 
 export function createApp({ db, config = readConfig() } = {}) {
   const app = express();
@@ -39,6 +52,12 @@ export function createApp({ db, config = readConfig() } = {}) {
   app.use(cors({ origin: config.clientOrigin, credentials: true }));
   app.use(compression());
   app.use(express.json({ limit: '64kb' }));
+  app.use(hpp());
+  app.use((request, _response, next) => {
+    rejectMongoOperators(request.body);
+    rejectMongoOperators(request.params);
+    next();
+  });
   morgan.token('path', (request) => request.path);
   app.use(
     morgan(':method :path :status :response-time ms', {
@@ -46,6 +65,7 @@ export function createApp({ db, config = readConfig() } = {}) {
     }),
   );
   app.use('/api/health', healthRouter);
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openapi));
 
   if (db) {
     app.use('/api', cookieParser(), (request, response, next) => {

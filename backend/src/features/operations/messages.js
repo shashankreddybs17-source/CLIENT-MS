@@ -33,6 +33,7 @@ const newGroup = z.strictObject({
 });
 const postMessage = z.strictObject({
   body: requiredText,
+  content: z.json().optional(),
   fileIds: z.array(objectId).max(10).default([]),
 });
 

@@ -2,6 +2,7 @@ import api from '../../api/client.js';
 import { useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
+import { useDropzone } from 'react-dropzone';
 import {
   EmptyState,
   Field,
@@ -100,11 +101,27 @@ export function VersionLinks({
 
 function Upload({ path, scope, revision, after }) {
   const action = useAction(after);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const uploadLabel = scope ? 'File to upload' : 'New version';
+  const dropzone = useDropzone({
+    multiple: false,
+    maxSize: 8 * 1024 * 1024,
+    accept: {
+      'application/pdf': ['.pdf'],
+      'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.webp'],
+      'text/plain': ['.txt'],
+      'text/csv': ['.csv'],
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx'],
+    },
+    onDropAccepted: ([file]) => setSelectedFile(file),
+  });
   function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData();
-    const file = new FormData(form).get('file');
+    const file = selectedFile;
     if (!file?.size) return;
     data.set('file', file);
     if (scope)
@@ -115,26 +132,40 @@ function Upload({ path, scope, revision, after }) {
     void action.run(
       () => api.post(path, data),
       scope ? 'File uploaded.' : 'Version uploaded.',
-      () => form.reset(),
+      () => {
+        form.reset();
+        setSelectedFile(null);
+      },
     );
   }
   return (
     <form key={revision} className="grid gap-4" onSubmit={submit}>
       {scope && <FormFields fields={fileFields} />}
-      <Field
-        label={scope ? 'File to upload' : 'New version'}
-        hint="Maximum file size is 8 MB."
-      >
-        <Input
-          name="file"
-          type="file"
-          accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.docx,.xlsx,.pptx"
-          required
-        />
+      <Field label={uploadLabel} hint="Maximum file size is 8 MB.">
+        <div
+          {...dropzone.getRootProps()}
+          className={`grid min-h-28 cursor-pointer place-items-center rounded-xl border border-dashed p-4 text-center transition-colors ${dropzone.isDragActive ? 'border-primary bg-primary-soft' : 'border-border bg-page hover:border-primary/50'}`}
+        >
+          <input
+            {...dropzone.getInputProps({
+              name: 'file',
+              'aria-label': uploadLabel,
+            })}
+          />
+          <span className="grid gap-1">
+            <strong className="text-sm text-text-primary">
+              {selectedFile?.name ?? 'Drop a file here or choose a file'}
+            </strong>
+            <small>
+              {dropzone.fileRejections[0]?.errors[0]?.message ??
+                'PDF, images, text, CSV, Word, Excel or PowerPoint'}
+            </small>
+          </span>
+        </div>
       </Field>
       <ActionNotice action={action} />
       <div>
-        <Button variant="primary" disabled={action.busy}>
+        <Button variant="primary" disabled={action.busy || !selectedFile}>
           {scope ? 'Upload file' : 'Upload version'}
         </Button>
       </div>

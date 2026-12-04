@@ -19,6 +19,7 @@ import {
   scopeFields,
   scopeFilters,
 } from './scope.js';
+import { readMedia, removeMedia, storeMedia } from '../../services/media.js';
 
 const metadata = z.strictObject({
   ...scopeFields,
@@ -158,7 +159,11 @@ async function newVersion(blobs, request, module, fileId, number) {
     sha256: createHash('sha256').update(file.buffer).digest('hex'),
     createdAt: new Date(),
     uploadedBy: request.auth.user._id,
-    content: file.buffer,
+    ...(await storeMedia({
+      bytes: file.buffer,
+      fileName,
+      folder: `/client-management/${module}/${fileId}`,
+    })),
   };
   const { insertedId } = await blobs.insertOne(record);
   return insertedId;
@@ -265,11 +270,7 @@ export function fileRoutes(db) {
           'Content-Security-Policy': "sandbox; default-src 'none'",
           'X-Content-Type-Options': 'nosniff',
         });
-        response.send(
-          Buffer.isBuffer(file.content)
-            ? file.content
-            : Buffer.from(file.content.value()),
-        );
+        response.send(await readMedia(file));
       },
     );
     router.post(
@@ -294,7 +295,11 @@ export function fileRoutes(db) {
         try {
           await records.insertOne(record);
         } catch (error) {
-          await blobs.deleteOne({ _id: version });
+          const storedVersion = await blobs.findOne({ _id: version });
+          await Promise.all([
+            blobs.deleteOne({ _id: version }),
+            removeMedia(storedVersion),
+          ]);
           throw error;
         }
         await event(db, request, module, 'upload', record);

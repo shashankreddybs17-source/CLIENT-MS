@@ -6,6 +6,8 @@ import { grants } from '../../security/permissions.js';
 import { projectQuery } from '../projects/scope.js';
 import { active, event, recordId, sameScope } from './scope.js';
 import { permissions } from '../../security/permissions.js';
+import { publishToUsers } from '../../realtime.js';
+import { sendNotificationEmail } from '../../services/mail.js';
 
 export async function notificationSettings(db) {
   const settings = await db
@@ -33,7 +35,7 @@ async function audience(db, record, module, recipients) {
         status: 'active',
         ...(recipients ? { _id: { $in: recipients } } : {}),
       },
-      { projection: { roleId: 1 } },
+      { projection: { roleId: 1, email: 1, name: 1 } },
     )
     .toArray();
   const roles = await db
@@ -68,8 +70,12 @@ export async function notify(
       !preference?.disabledModules?.includes(module)
     );
   });
-  if (!subscribed.length) return;
-  await db.collection('notifications').bulkWrite(
+  const emailSubscribers = users.filter((user) => {
+    const preference = byUser.get(String(user._id));
+    return preference?.email === true;
+  });
+  if (!subscribed.length && !emailSubscribers.length) return;
+  if (subscribed.length) await db.collection('notifications').bulkWrite(
     subscribed.map(({ _id }) => ({
       updateOne: {
         filter: { userId: _id, key },
@@ -87,6 +93,16 @@ export async function notify(
         upsert: true,
       },
     })),
+  );
+  publishToUsers(
+    subscribed.map(({ _id }) => String(_id)),
+    'notification:new',
+    { module, title },
+  );
+  await Promise.allSettled(
+    emailSubscribers.map((user) =>
+      sendNotificationEmail({ to: user.email, subject: title }),
+    ),
   );
 }
 
@@ -147,6 +163,7 @@ export function notificationRoutes(db) {
   const preferences = db.collection('notificationPreferences');
   const preferenceSchema = z.strictObject({
     inApp: z.boolean(),
+    email: z.boolean().default(false),
     disabledModules: z
       .array(z.enum(Object.keys(permissions)))
       .max(Object.keys(permissions).length),
@@ -156,7 +173,7 @@ export function notificationRoutes(db) {
     requirePermission(db, 'notifications', 'view'),
     async (request, response) => {
       const value = await preferences.findOne({ _id: request.auth.user._id });
-      response.json({ inApp: true, disabledModules: [], ...value });
+      response.json({ inApp: true, email: false, disabledModules: [], ...value });
     },
   );
   router.put(

@@ -1,6 +1,8 @@
 # Client Management Portal
 
-The Admin Panel uses React, Node.js, Express, and MongoDB. It includes staff authentication and RBAC, scoped client and project management, services, tasks, work tracking, files and documents, approvals, calendar and meetings, group messages, requests and support, reports, notifications, audit history, team workload, settings, and a configurable dashboard. Redis and BullMQ are not used; recurring tasks and meeting reminders use a MongoDB-backed scheduler.
+The Admin Panel uses React, Redux Toolkit, Tailwind CSS, Node.js, Express, Mongoose, MongoDB, Redis, BullMQ, Socket.IO, CASL, JWT and bcrypt. It includes staff authentication and RBAC, scoped client and project management, services, tasks, work tracking, files and documents, approvals, calendar and meetings, group messages, requests and support, reports, notifications, audit history, team workload, settings, and a configurable dashboard. Redis-backed queues and multi-node Socket.IO are enabled when `REDIS_URL` is configured; the existing MongoDB scheduler remains the local fallback.
+
+API documentation is available at `/api/docs`. SMTP and ImageKit are optional integrations configured with the variables in `backend/.env.example`. The frontend package includes the shared application stack for TanStack Table, React Hook Form with Zod, react-dropzone, FullCalendar, dnd-kit, Sonner, date-fns and Tiptap so feature screens can migrate incrementally without another dependency change.
 
 The Client Panel and client sign-in, finance and billing, AI features, and production deployment are not part of this build.
 
@@ -9,7 +11,7 @@ The Client Panel and client sign-in, finance and billing, AI features, and produ
 Use Node.js 24 and MongoDB. Use your existing database service or start MongoDB with Docker Compose:
 
 ```powershell
-docker compose up -d mongo
+docker compose up -d mongo redis
 ```
 
 From the workspace root, install dependencies and copy the backend environment template:
