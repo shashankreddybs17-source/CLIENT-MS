@@ -110,7 +110,7 @@ export function VersionLinks({
 
 function Upload({ path, scope, revision, after, module, user }) {
   const action = useAction(after);
-<<<<<<< HEAD
+  const fields = fieldsFor(module, user);
   const [selectedFile, setSelectedFile] = useState(null);
   const uploadLabel = scope ? 'File to upload' : 'New version';
   const dropzone = useDropzone({
@@ -127,9 +127,6 @@ function Upload({ path, scope, revision, after, module, user }) {
     },
     onDropAccepted: ([file]) => setSelectedFile(file),
   });
-=======
-  const fields = fieldsFor(module, user);
->>>>>>> b5c4761b7c40f4fe0e69dc0339205e63faf7bc05
   function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -153,8 +150,7 @@ function Upload({ path, scope, revision, after, module, user }) {
   }
   return (
     <form key={revision} className="grid gap-4" onSubmit={submit}>
-<<<<<<< HEAD
-      {scope && <FormFields fields={fileFields} />}
+      {scope && <FormFields fields={fields} />}
       <Field label={uploadLabel} hint="Maximum file size is 8 MB.">
         <div
           {...dropzone.getRootProps()}
@@ -176,19 +172,6 @@ function Upload({ path, scope, revision, after, module, user }) {
             </small>
           </span>
         </div>
-=======
-      {scope && <FormFields fields={fields} />}
-      <Field
-        label={scope ? 'File to upload' : 'New version'}
-        hint="Maximum file size is 8 MB."
-      >
-        <Input
-          name="file"
-          type="file"
-          accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.docx,.xlsx,.pptx"
-          required
-        />
->>>>>>> b5c4761b7c40f4fe0e69dc0339205e63faf7bc05
       </Field>
       <ActionNotice action={action} />
       <div>

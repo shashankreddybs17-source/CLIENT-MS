@@ -226,6 +226,7 @@ function BulkHandover({ close }) {
 }
 
 export function ClientDirectory({ user }) {
+  const showLegacyFilterPanel = false;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const selectedView = [
@@ -552,6 +553,16 @@ export function ClientDirectory({ user }) {
       filter: { health: 'attention' },
     },
   ];
+  const kpiOrder = [
+    'Total clients',
+    'Active',
+    'In onboarding',
+    'At risk',
+    'Paused',
+    'Unassigned',
+    'Needs attention',
+    'Renewals due',
+  ];
 
   const countTabs = [
     { value: 'all', label: 'All clients', count: portfolio.data?.total },
@@ -674,10 +685,10 @@ export function ClientDirectory({ user }) {
     );
 
   return (
-    <>
+    <div className="client-directory-premium grid gap-4">
       <PageHeading
         title="Client Management"
-        description="Manage client relationships, delivery, health and renewals."
+        description="Manage client relationships and service delivery."
         action={
           <div className="flex gap-2">
             {can(user, 'clients', 'handover') && (
@@ -724,7 +735,12 @@ export function ClientDirectory({ user }) {
         className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4"
         aria-label="Client portfolio summary"
       >
-        {summaryCards.map(({ label, value, icon: Icon, filter }) => (
+        {summaryCards
+          .toSorted(
+            (left, right) =>
+              kpiOrder.indexOf(left.label) - kpiOrder.indexOf(right.label),
+          )
+          .map(({ label, value, icon: Icon, filter }) => (
           <KpiCard
             key={label}
             type="button"
@@ -766,7 +782,7 @@ export function ClientDirectory({ user }) {
               </span>
             </span>
           </KpiCard>
-        ))}
+          ))}
       </section>
       <CountTabs
         label="Client directory views"
@@ -774,8 +790,134 @@ export function ClientDirectory({ user }) {
         onChange={applyCountTab}
         tabs={countTabs}
       />
+      <section
+        className="client-reference-toolbar flex flex-wrap items-center gap-2 rounded-2xl border border-white/80 bg-white/95 p-2 shadow-[0_8px_24px_rgba(58,23,55,0.07)]"
+        aria-label="Client directory controls"
+      >
+        <DebouncedSearch
+          aria-label="Search clients"
+          value={search}
+          maxLength={120}
+          onSearch={(term) => change({ search: term.trim(), page: 1 })}
+          placeholder="Search clients..."
+          className="min-w-[260px] flex-[1_1_320px]"
+        />
+        <FilterSelect
+          label="Status"
+          value={status}
+          onChange={(event) => change({ status: event.target.value, page: 1 })}
+        >
+          <option value="all">Status</option>
+          {clientStatuses.map((value) => (
+            <option key={value} value={value}>
+              {humanize(value)}
+            </option>
+          ))}
+          <option value="archived">Archived</option>
+        </FilterSelect>
+        <FilterSelect
+          label="Owner"
+          value={ownerId}
+          onChange={(event) => change({ ownerId: event.target.value, page: 1 })}
+        >
+          <option value="">Owner</option>
+          {directory.data?.owners?.map((owner) => (
+            <option key={owner.id} value={owner.id}>
+              {owner.name}
+            </option>
+          ))}
+        </FilterSelect>
+        <details className="relative">
+          <summary className="inline-flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg border border-border bg-white px-3 text-sm font-medium text-text-primary hover:bg-primary-soft">
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            Filters
+          </summary>
+          <div className="absolute left-0 top-full z-30 mt-2 grid w-[min(520px,calc(100vw-2rem))] grid-cols-1 gap-3 rounded-2xl border border-border bg-white p-4 shadow-xl sm:grid-cols-2">
+            {can(user, 'clients', 'health.view') && (
+              <FilterSelect
+                label="Health"
+                value={health}
+                onChange={(event) =>
+                  change({ health: event.target.value, page: 1 })
+                }
+              >
+                <option value="all">All health statuses</option>
+                <option value="green">Healthy</option>
+                <option value="amber">Watch</option>
+                <option value="red">At risk</option>
+                <option value="attention">Needs attention</option>
+              </FilterSelect>
+            )}
+            <FilterSelect
+              label="Sort"
+              value={sort}
+              onChange={(event) =>
+                change({ sort: event.target.value, page: 1 })
+              }
+            >
+              <option value="name">Company name</option>
+              <option value="created_newest">Recently created</option>
+              <option value="updated_newest">Recently updated</option>
+              <option value="last_activity">Last activity</option>
+              <option value="start_date">Start date</option>
+              {can(user, 'clients', 'health.view') && (
+                <option value="health_worst">Worst health first</option>
+              )}
+            </FilterSelect>
+          </div>
+        </details>
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            icon={Download}
+            disabled={!total || bulkAction.busy}
+            onClick={() =>
+              void bulkAction.run(exportDirectory, 'Client export downloaded.')
+            }
+            aria-label="Export filtered clients"
+          />
+          <TableDensityToggle value={density} onChange={setDensity} />
+          <details className="relative">
+            <summary
+              aria-label="More client table options"
+              className="grid size-9 cursor-pointer list-none place-items-center rounded-lg border border-border bg-white text-text-secondary hover:bg-primary-soft hover:text-primary"
+            >
+              <MoreHorizontal size={17} />
+            </summary>
+            <fieldset className="absolute right-0 top-full z-30 mt-2 grid min-w-52 gap-2 rounded-xl border border-border bg-white p-3 shadow-xl">
+              <legend className="px-1 text-xs font-semibold text-text-secondary">
+                Visible columns
+              </legend>
+              {[
+                ['health', 'Health'],
+                ['status', 'Status'],
+                ['owner', 'Owner'],
+                ['services', 'Services'],
+                ['projects', 'Projects'],
+                ['followUp', 'Next follow-up'],
+              ].map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={visibleColumns.includes(key)}
+                    onChange={(event) => {
+                      const next = event.target.checked
+                        ? [...visibleColumns, key]
+                        : visibleColumns.filter((column) => column !== key);
+                      setVisibleColumns(next);
+                      persistDirectoryPreferences({ columns: next });
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          </details>
+        </div>
+      </section>
       {renewals.data?.length > 0 && (
-        <Card className="grid gap-3">
+        <Card className="client-renewals-card grid gap-3">
           <div className="flex items-center justify-between gap-2">
             <h2>Upcoming renewals</h2>
             <span className="text-sm text-muted">
@@ -830,8 +972,9 @@ export function ClientDirectory({ user }) {
           />
         </Modal>
       )}
-      <FilterToolbar className="block">
-        <div className="mb-3 flex items-center justify-between gap-3">
+      {showLegacyFilterPanel && (
+      <FilterToolbar className="client-directory-filters block">
+        <div className="client-filter-heading mb-3 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-text-primary">
               Client filters
@@ -859,7 +1002,7 @@ export function ClientDirectory({ user }) {
             </Button>
           </div>
         </div>
-        <div className="mb-3 flex flex-wrap items-end gap-2">
+        <div className="client-saved-views mb-3 flex flex-wrap items-end gap-2">
           <Field label="Saved view" className="min-w-48">
             <Select
               value=""
@@ -950,7 +1093,7 @@ export function ClientDirectory({ user }) {
             </fieldset>
           </details>
         </div>
-        <div className="grid w-full grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
+        <div className="client-primary-filters grid w-full grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
           <FilterSelect
             label="Client view"
             value={
@@ -1079,7 +1222,7 @@ export function ClientDirectory({ user }) {
             <option value="archived">Archived</option>
           </FilterSelect>
           <DebouncedSearch
-            aria-label="Search clients"
+            aria-label="Advanced client search"
             value={search}
             maxLength={120}
             onSearch={(term) => change({ search: term.trim(), page: 1 })}
@@ -1118,7 +1261,7 @@ export function ClientDirectory({ user }) {
           )}
           {can(user, 'clients', 'health.view') && (
             <>
-              <Field label="Health score from">
+              <Field label="Health score from" className="client-health-score-filter">
                 <Input
                   type="number"
                   min="0"
@@ -1129,7 +1272,7 @@ export function ClientDirectory({ user }) {
                   }
                 />
               </Field>
-              <Field label="Health score to">
+              <Field label="Health score to" className="client-health-score-filter">
                 <Input
                   type="number"
                   min="0"
@@ -1157,7 +1300,7 @@ export function ClientDirectory({ user }) {
             ))}
           </FilterSelect>
         </div>
-        <details className="mt-3 rounded-lg border border-border bg-slate-50/70 px-3 py-2">
+        <details className="client-additional-filters mt-3 rounded-lg border border-border bg-slate-50/70 px-3 py-2">
           <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-text-secondary focus-visible:outline-2 focus-visible:outline-primary">
             <SlidersHorizontal size={15} aria-hidden="true" />
             Additional filters
@@ -1346,6 +1489,7 @@ export function ClientDirectory({ user }) {
           </Button>
         )}
       </FilterToolbar>
+      )}
       {(status !== 'all' ||
         health !== 'all' ||
         healthMin ||
@@ -1692,7 +1836,6 @@ export function ClientDirectory({ user }) {
       )}
       {items?.length > 0 && (
         <Card
-          title={`Clients · ${total}`}
           action={
             <div className="flex flex-wrap items-center gap-2">
               {can(user, 'clients', 'delete') && selectedIds.length > 0 && (
@@ -1731,7 +1874,7 @@ export function ClientDirectory({ user }) {
               <TableDensityToggle value={density} onChange={setDensity} />
             </div>
           }
-          className="shadow-sm"
+          className="client-table-card shadow-sm"
         >
           <Notice error={bulkAction.error}>{bulkAction.message}</Notice>
           <Table density={density}>
@@ -2092,6 +2235,6 @@ export function ClientDirectory({ user }) {
           />
         </Card>
       )}
-    </>
+    </div>
   );
 }

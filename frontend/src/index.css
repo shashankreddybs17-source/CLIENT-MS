@@ -228,3 +228,180 @@
     display: none;
   }
 }
+
+@layer components {
+  .client-directory-premium > header {
+    @apply mb-0 items-center;
+  }
+
+  .client-directory-premium > header h1 {
+    @apply text-[1.75rem] font-semibold leading-tight sm:text-[2rem];
+  }
+
+  .client-directory-premium > header p {
+    @apply mt-1 text-base text-text-secondary;
+  }
+
+  .client-directory-premium > header > :last-child .bg-accent,
+  .client-directory-premium > header > :last-child .bg-primary {
+    @apply min-h-11 rounded-xl bg-primary px-5 text-white shadow-[0_8px_20px_rgba(80,35,76,0.18)] hover:bg-primary-hover;
+  }
+
+  .client-directory-premium > header details {
+    @apply hidden;
+  }
+
+  .client-directory-premium [aria-label='Client portfolio summary'] {
+    @apply gap-3;
+  }
+
+  .client-directory-premium > nav[aria-label='Client management views'],
+  .client-directory-premium > .client-directory-filters,
+  .client-directory-premium > .client-renewals-card {
+    display: none !important;
+  }
+
+  .client-directory-premium [aria-label='Client portfolio summary'] > button {
+    min-height: 78px !important;
+    padding: 0.75rem 1rem !important;
+    border-radius: 1rem !important;
+    background: rgb(255 255 255 / 0.94) !important;
+    box-shadow: 0 8px 24px rgb(58 23 55 / 0.07) !important;
+  }
+
+  .client-directory-premium [aria-label='Client portfolio summary'] > button > span:first-child {
+    @apply size-11 rounded-2xl;
+  }
+
+  .client-directory-premium [aria-label='Client portfolio summary'] > button > span:last-child > span:first-child {
+    @apply text-sm text-text-primary;
+  }
+
+  .client-directory-premium [aria-label='Client portfolio summary'] > button > span:last-child > span:last-child {
+    @apply text-[1.65rem] leading-7;
+  }
+
+  .client-directory-premium [role='tablist'] {
+    @apply gap-0 overflow-x-auto rounded-xl border-0 bg-white/55 p-0 shadow-none;
+  }
+
+  .client-directory-premium [role='tablist'] [role='tab'] {
+    @apply min-h-10 shrink-0 rounded-xl border border-border bg-white/70 px-5 text-sm text-text-primary;
+  }
+
+  .client-directory-premium [role='tablist'] [role='tab'][aria-selected='true'] {
+    border-color: #50234c !important;
+    background: #50234c !important;
+    color: white !important;
+    box-shadow: 0 6px 16px rgb(80 35 76 / 0.18) !important;
+  }
+
+  .client-directory-premium [role='tablist'] [role='tab'] span {
+    @apply hidden;
+  }
+
+  .client-directory-filters {
+    @apply rounded-2xl border-white/80 bg-white/90 p-2 shadow-[0_8px_24px_rgba(58,23,55,0.06)];
+  }
+
+  .client-filter-heading,
+  .client-saved-views {
+    @apply hidden;
+  }
+
+  .client-primary-filters {
+    grid-template-columns: minmax(260px, 1fr) 150px 180px;
+    @apply gap-2;
+  }
+
+  .client-primary-filters > div:has([aria-label='Client view filter']),
+  .client-primary-filters > div:has([aria-label='Health filter']),
+  .client-primary-filters > .client-health-score-filter {
+    @apply hidden;
+  }
+
+  .client-primary-filters > .max-w-sm {
+    @apply order-first max-w-none;
+  }
+
+  .client-additional-filters {
+    @apply mt-2 rounded-xl border-border bg-white px-3 py-1.5;
+  }
+
+  .client-additional-filters > summary {
+    @apply min-h-9 text-primary;
+  }
+
+  .client-table-card {
+    @apply overflow-visible rounded-2xl border-white/80 bg-white/95 shadow-[0_10px_30px_rgba(58,23,55,0.07)];
+  }
+
+  .client-table-card > header {
+    display: none !important;
+  }
+
+  .client-table-card > div {
+    @apply px-0 pb-0;
+  }
+
+  .client-table-card table {
+    @apply min-w-[940px];
+  }
+
+  .client-table-card thead th {
+    @apply bg-primary-soft/45 py-2.5 text-[13px] font-semibold text-text-primary;
+  }
+
+  .client-table-card tbody tr {
+    @apply bg-white hover:bg-primary-soft/30;
+  }
+
+  .client-table-card tbody td {
+    @apply border-border/80 py-2.5;
+  }
+
+  .client-table-card th:has(input[aria-label='Select all clients on this page']),
+  .client-table-card td:has(input[aria-label^='Select ']) {
+    display: none !important;
+  }
+
+  .client-table-card tbody td:first-child .inline-grid {
+    @apply rounded-xl;
+  }
+
+  .client-reference-toolbar [aria-label='Status filter'],
+  .client-reference-toolbar [aria-label='Owner filter'] {
+    @apply min-w-32;
+  }
+
+  .client-reference-toolbar > details > div {
+    left: auto !important;
+    right: 0;
+  }
+
+  .client-reference-toolbar > .ml-auto > button {
+    background: white !important;
+    color: #50234c !important;
+  }
+
+  .client-table-card tbody td:first-child + td .font-semibold,
+  .client-table-card tbody td:first-child .font-semibold {
+    @apply text-[13px] font-semibold;
+  }
+
+  .client-table-card .rounded-full {
+    @apply shadow-none;
+  }
+
+  @media (max-width: 1023px) {
+    .client-primary-filters {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .client-primary-filters {
+      grid-template-columns: 1fr;
+    }
+  }
+}
