@@ -82,6 +82,54 @@ it('creates a scoped task with an optional deadline and opens its details', asyn
   expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
 });
 
+it('pages task records using the backend total', async () => {
+  const tasks = Array.from({ length: 25 }, (_, index) => ({
+    id: 'task-' + index,
+    name: 'Task ' + index,
+    status: 'todo',
+    priority: 'normal',
+    assigneeId: null,
+  }));
+  api.get.mockImplementation(async (path) => {
+    if (path.startsWith('/scope-options')) return { data: { scopes: [] } };
+    if (path.startsWith('/tasks?'))
+      return {
+        data: {
+          items: tasks,
+          total: 26,
+          page: Number(new URLSearchParams(path.split('?')[1]).get('page')),
+          pageSize: 25,
+        },
+      };
+    return { data: {} };
+  });
+  render(
+    <MemoryRouter>
+      <Records
+        collection="tasks"
+        user={{
+          userType: 'staff',
+          permissions: { tasks: ['view'] },
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('Task 0')).toBeInTheDocument();
+  expect(screen.getByText('Tasks · 26')).toBeInTheDocument();
+  await userEvent
+    .setup()
+    .click(
+      within(screen.getByText('Page 1 of 2').closest('nav')).getByRole(
+        'button',
+        { name: 'Next' },
+      ),
+    );
+  expect(api.get).toHaveBeenCalledWith(
+    '/tasks?page=2&pageSize=25',
+    expect.anything(),
+  );
+});
+
 it('shows work as internal until a role with sharing permission publishes it', async () => {
   const user = userEvent.setup();
   const record = {

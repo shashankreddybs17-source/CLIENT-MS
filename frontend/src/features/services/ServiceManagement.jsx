@@ -20,7 +20,9 @@ import {
   SideDrawer,
   FilterSelect,
   TableDensityToggle,
+  StatCard,
 } from '../../components/ui.jsx';
+import { Activity, CirclePause, Layers3, RotateCcw } from 'lucide-react';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
 import { field, frequencies, humanize } from '../operations/definitions.js';
@@ -921,7 +923,7 @@ function PlanList({ user, template, recordId, select }) {
   const scopes = options.data?.scopes ?? [];
   const scope = scopes.find((item) => scopeKey(item) === filter);
   const listUrl = template
-    ? base
+    ? `${base}?${new URLSearchParams({ search, page: String(page), pageSize: '20' })}`
     : `${urlWithScope(base, scope)}${urlWithScope(base, scope).includes('?') ? '&' : '?'}${new URLSearchParams({ search, status, category, page: String(page), pageSize: '20' })}`;
   const records = useResource(listUrl, revision);
   const selection = useResource(
@@ -939,6 +941,14 @@ function PlanList({ user, template, recordId, select }) {
   );
   const action = useAction(refresh);
   const cancel = () => setCreating(false);
+  const rows = template
+    ? Array.isArray(records.data)
+      ? records.data
+      : (records.data?.items ?? [])
+    : (records.data?.items ?? []);
+  const totalRows = template
+    ? (records.data?.total ?? rows.length)
+    : (records.data?.total ?? 0);
 
   return (
     <div className="grid gap-4">
@@ -1016,6 +1026,35 @@ function PlanList({ user, template, recordId, select }) {
           )}
         </div>
       </FilterToolbar>
+      {!template && records.data?.summary && (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Assigned services"
+            value={records.data.summary.total}
+            icon={Layers3}
+            tone="primary"
+            note="Matches the selected scope and search"
+          />
+          <StatCard
+            label="Active"
+            value={records.data.summary.active}
+            icon={Activity}
+            tone="success"
+          />
+          <StatCard
+            label="Paused"
+            value={records.data.summary.paused}
+            icon={CirclePause}
+            tone="warning"
+          />
+          <StatCard
+            label="Ended"
+            value={records.data.summary.ended}
+            icon={RotateCcw}
+            tone="info"
+          />
+        </div>
+      )}
       <SideDrawer
         title={template ? 'New reusable service plan' : 'Assign service'}
         open={creating}
@@ -1056,19 +1095,18 @@ function PlanList({ user, template, recordId, select }) {
             : 'No services assigned to this scope.'
         }
       />
-      {!template &&
-        !records.pending &&
-        !records.error &&
-        records.data?.items?.length === 0 && (
-          <EmptyState>No assigned services match these filters.</EmptyState>
-        )}
-      {((template && records.data?.length > 0) ||
-        (!template && records.data?.items?.length > 0)) && (
+      {!template && !records.pending && !records.error && rows.length === 0 && (
+        <EmptyState>No assigned services match these filters.</EmptyState>
+      )}
+      {template && !records.pending && !records.error && rows.length === 0 && (
+        <EmptyState>No reusable plans match this search.</EmptyState>
+      )}
+      {rows.length > 0 && (
         <Card
           title={
             template
-              ? `Reusable plans · ${records.data.length}`
-              : `Assigned services · ${records.data.total}`
+              ? `Reusable plans · ${totalRows}`
+              : `Assigned services · ${totalRows}`
           }
           action={<TableDensityToggle value={density} onChange={setDensity} />}
           className="shadow-sm"
@@ -1090,7 +1128,7 @@ function PlanList({ user, template, recordId, select }) {
               </tr>
             </thead>
             <tbody>
-              {(template ? records.data : records.data.items).map((item) => (
+              {rows.map((item) => (
                 <tr
                   key={item.id}
                   className={
@@ -1156,10 +1194,10 @@ function PlanList({ user, template, recordId, select }) {
           </Table>
         </Card>
       )}
-      {!template && records.data?.total > 0 && (
+      {totalRows > 0 && (
         <Pagination
-          page={records.data.page}
-          pages={Math.ceil(records.data.total / records.data.pageSize)}
+          page={records.data?.page ?? 1}
+          pages={Math.ceil(totalRows / (records.data?.pageSize ?? 20))}
           onPageChange={setPage}
           label="Service pages"
         />

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { ObjectId } from 'mongodb';
 import { HttpError, objectId, publicRecord, read } from '../../http.js';
 import { deny, requirePermission } from '../../security/authorization.js';
 import { grants } from '../../security/permissions.js';
@@ -28,6 +29,7 @@ export function taskExtensionRoutes(db) {
   const router = Router();
   const tasks = db.collection('tasks');
   const times = db.collection('taskTimeEntries');
+  const comments = db.collection('taskComments');
   const task = (request, action) =>
     scopedRecord(db, request, 'tasks', 'tasks', action, {
       _id: recordId(request),
@@ -462,6 +464,86 @@ export function taskExtensionRoutes(db) {
           }),
         ),
       );
+    },
+  );
+
+  router.get(
+    '/tasks/:id/comments',
+    requirePermission(db, 'tasks', 'view'),
+    async (request, response) => {
+      const record = await task(request, 'view');
+      const rows = await comments
+        .find({ taskId: record._id, ...sameScope(record), archivedAt: null })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(200)
+        .toArray();
+      response.json(rows.map(publicRecord));
+    },
+  );
+  router.post(
+    '/tasks/:id/comments',
+    requirePermission(db, 'tasks', 'comment'),
+    async (request, response) => {
+      const record = await task(request, 'view');
+      const { body } = read(
+        z.strictObject({ body: z.string().trim().min(1).max(4000) }),
+        request.body,
+      );
+      const now = new Date();
+      const comment = {
+        _id: new ObjectId(),
+        taskId: record._id,
+        ...sameScope(record),
+        body,
+        authorId: request.auth.user._id,
+        authorName: request.auth.user.name,
+        shared: false,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      };
+      await comments.insertOne(comment);
+      await event(db, request, 'tasks', 'comment', record);
+      response.status(201).json(publicRecord(comment));
+    },
+  );
+  router.post(
+    '/tasks/:id/follow',
+    requirePermission(db, 'tasks', 'follow'),
+    async (request, response) => {
+      const record = await task(request, 'view');
+      await tasks.updateOne(
+        { _id: record._id, ...sameScope(record), ...active },
+        {
+          $addToSet: { followerIds: request.auth.user._id },
+          $set: { updatedAt: new Date() },
+        },
+      );
+      await event(db, request, 'tasks', 'follow', record);
+      response.json({
+        followerIds: [
+          ...new Set([
+            ...(record.followerIds ?? []).map(String),
+            String(request.auth.user._id),
+          ]),
+        ],
+      });
+    },
+  );
+  router.delete(
+    '/tasks/:id/follow',
+    requirePermission(db, 'tasks', 'follow'),
+    async (request, response) => {
+      const record = await task(request, 'view');
+      await tasks.updateOne(
+        { _id: record._id, ...sameScope(record), ...active },
+        {
+          $pull: { followerIds: request.auth.user._id },
+          $set: { updatedAt: new Date() },
+        },
+      );
+      await event(db, request, 'tasks', 'unfollow', record);
+      response.sendStatus(204);
     },
   );
 

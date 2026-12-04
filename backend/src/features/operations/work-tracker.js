@@ -14,6 +14,7 @@ import {
   scopedRecord,
 } from './scope.js';
 import { stateTargetForRange } from '../services/scheduling.js';
+import { defaultWorkCategories } from './settings.js';
 
 const DAY = 86_400_000;
 const ZERO_HASH = '0'.repeat(64);
@@ -541,6 +542,16 @@ export async function enqueueScorecardJobs(db, now = new Date()) {
 
 export function workTrackerRoutes(db) {
   const router = Router();
+  router.get(
+    '/work-tracker/categories',
+    requirePermission(db, 'work', 'view'),
+    async (_request, response) => {
+      const settings = await db
+        .collection('workspaceSettings')
+        .findOne({ _id: 'workTracker' });
+      response.json(settings?.categories ?? defaultWorkCategories);
+    },
+  );
   const scorecards = db.collection('workScorecards');
   const paceInput = z.strictObject({
     periodKey: z.iso.date().optional(),

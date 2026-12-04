@@ -2,6 +2,12 @@ import api from '../../api/client.js';
 import { useSearchParams } from 'react-router-dom';
 import { useRef, useState } from 'react';
 import {
+  CircleDashed,
+  ClipboardList,
+  Clock3,
+  TriangleAlert,
+} from 'lucide-react';
+import {
   EmptyState,
   Notice,
   PageHeading,
@@ -19,6 +25,8 @@ import {
   SearchInput,
   FilterSelect,
   TableDensityToggle,
+  Pagination,
+  StatCard,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import WorkTrendChart from './WorkTrendChart.jsx';
@@ -36,7 +44,6 @@ import {
   scopeParams,
   apiLink,
   showValue,
-  urlWithScope,
   useAction,
   useLookups,
 } from './shared.jsx';
@@ -85,11 +92,39 @@ export function RecordEditor({
   const preset = modules[collection];
   const module = preset.module ?? collection;
   const editing = Boolean(record);
-  const fields = preset.fields.filter(
-    ({ name }) =>
-      (editing || name !== 'parentId') &&
-      !(initialValues.parentId && name === 'recurrence'),
+  const [selectedCategory, setSelectedCategory] = useState(
+    () => record?.category ?? initialValues.category ?? 'seo',
   );
+  const categoryResource = useResource(
+    collection === 'work' ? '/work-tracker/categories' : null,
+  );
+  const fields = preset.fields
+    .filter(
+      ({ name }) =>
+        (editing || name !== 'parentId') &&
+        !(initialValues.parentId && name === 'recurrence'),
+    )
+    .map((descriptor) =>
+      collection === 'work' && descriptor.name === 'category'
+        ? {
+            ...descriptor,
+            options:
+              categoryResource.data?.map(({ key, label }) => ({
+                id: key,
+                name: label,
+              })) ?? descriptor.options,
+          }
+        : collection === 'work' && descriptor.name === 'subCategory'
+          ? {
+              ...descriptor,
+              type: 'select',
+              options:
+                categoryResource.data?.find(
+                  ({ key }) => key === selectedCategory,
+                )?.subcategories ?? [],
+            }
+          : descriptor,
+    );
   const lookups = useLookups(
     module,
     scope,
@@ -272,12 +307,29 @@ export function RecordEditor({
         {editing ? 'Edit ' + preset.singular : 'Create ' + preset.singular}
       </h2>
       <form ref={editorForm} className="grid gap-4" onSubmit={submit}>
-        <FormFields
-          key={record?.id}
-          fields={fields}
-          record={values}
-          lookups={lookups}
-        />
+        {collection === 'work' && categoryResource.pending && (
+          <Notice>Loading delivery categories…</Notice>
+        )}
+        <fieldset
+          disabled={collection === 'work' && categoryResource.pending}
+          className="grid gap-3 border-0 p-0"
+        >
+          <FormFields
+            key={record?.id}
+            fields={fields}
+            record={values}
+            lookups={lookups}
+            onFieldChange={(name, value) => {
+              if (name === 'category') {
+                setSelectedCategory(value);
+                const subcategory =
+                  editorForm.current?.elements.namedItem('subCategory');
+                if (subcategory) subcategory.value = '';
+              }
+            }}
+          />
+        </fieldset>
+        <Notice error={categoryResource.error} />
         <Notice error={formError} />
         <ActionNotice action={action} />
         {conflictCheck && (
@@ -384,7 +436,14 @@ export function RecordEditor({
           </section>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" disabled={action.busy || checkingConflicts}>
+          <Button
+            variant="primary"
+            disabled={
+              action.busy ||
+              checkingConflicts ||
+              (collection === 'work' && categoryResource.pending)
+            }
+          >
             {editing ? 'Save changes' : 'Create ' + preset.singular}
           </Button>
           <Button variant="quiet" type="button" onClick={close}>
@@ -490,6 +549,7 @@ function RecordDetails({
         <>
           <TaskChecklist record={record} user={user} refresh={refresh} />
           <TaskSubtasks record={record} user={user} refresh={refresh} />
+          <TaskCollaboration record={record} user={user} refresh={refresh} />
           <TaskActivity record={record} />
           <TaskScopeLinks record={record} />
           <TaskOverride record={record} user={user} refresh={refresh} />
@@ -1193,6 +1253,110 @@ function TaskActivity({ record }) {
   );
 }
 
+function TaskCollaboration({ record, user, refresh }) {
+  const [revision, setRevision] = useState(0);
+  const [body, setBody] = useState('');
+  const comments = useResource(
+    '/tasks/' + record.id + '/comments',
+    revision + record.updatedAt,
+  );
+  const action = useAction(() => {
+    setRevision((value) => value + 1);
+    refresh();
+  });
+  const following = (record.followerIds ?? []).includes(user.id);
+  function submit(event) {
+    event.preventDefault();
+    const text = body.trim();
+    if (!text) return;
+    void action.run(
+      () => api.post('/tasks/' + record.id + '/comments', { body: text }),
+      'Comment added.',
+      () => setBody(''),
+    );
+  }
+  return (
+    <Card className="grid gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="m-0">Team discussion</h2>
+          <p className="mb-0 mt-1 text-xs text-text-secondary">
+            Internal to authorized staff on this task.
+          </p>
+        </div>
+        {can(user, 'tasks', 'follow') && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={action.busy}
+            onClick={() =>
+              void action.run(
+                () =>
+                  following
+                    ? api.delete('/tasks/' + record.id + '/follow')
+                    : api.post('/tasks/' + record.id + '/follow', {}),
+                following ? 'Task unfollowed.' : 'Task followed.',
+                refresh,
+              )
+            }
+          >
+            {following ? 'Following' : 'Follow task'}
+            {(record.followerIds?.length ?? 0) > 0 &&
+              ` · ${record.followerIds.length}`}
+          </Button>
+        )}
+      </header>
+      <Notice error={comments.error} />
+      {comments.pending && <Notice>Loading discussion…</Notice>}
+      {comments.data?.length ? (
+        <ol className="m-0 grid list-none gap-2 p-0">
+          {[...comments.data].reverse().map((comment) => (
+            <li
+              key={comment.id}
+              className="rounded-lg border border-border bg-slate-50 px-3 py-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
+                <strong className="text-text-primary">
+                  {comment.authorName}
+                </strong>
+                <time dateTime={comment.createdAt}>
+                  {new Date(comment.createdAt).toLocaleString()}
+                </time>
+              </div>
+              <p className="mb-0 mt-1 whitespace-pre-wrap break-words text-sm">
+                {comment.body}
+              </p>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        !comments.pending && (
+          <p className="m-0 text-sm text-text-secondary">No discussion yet.</p>
+        )
+      )}
+      {can(user, 'tasks', 'comment') && (
+        <form className="grid gap-2" onSubmit={submit}>
+          <Field label="Add an internal comment">
+            <Textarea
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              maxLength={4000}
+              rows={3}
+              required
+            />
+          </Field>
+          <div>
+            <Button variant="primary" disabled={action.busy || !body.trim()}>
+              Add comment
+            </Button>
+          </div>
+        </form>
+      )}
+      <ActionNotice action={action} />
+    </Card>
+  );
+}
+
 function TaskScopeLinks({ record }) {
   const scopes = useResource('/scope-options?module=tasks');
   const selected = scopes.data?.scopes?.find(
@@ -1276,6 +1440,8 @@ export function Records({
   const [paceFrequency, setPaceFrequency] = useState('');
   const [workStatus, setWorkStatus] = useState('');
   const [workService, setWorkService] = useState('');
+  const [listPage, setListPage] = useState(1);
+  const [schedulePage, setSchedulePage] = useState(1);
   const [scopeId, setScopeId] = useState('');
   const [creating, setCreating] = useState(false);
   const [initialValues, setInitialValues] = useState({});
@@ -1294,13 +1460,45 @@ export function Records({
     fixedScope ?? options.find((scope) => scopeKey(scope) === scopeId);
   const base = '/' + collection;
   const selection = params.get('record');
-  const records = useResource(urlWithScope(base, filterScope), revision);
+  const listQuery = new URLSearchParams(scopeParams(filterScope));
+  const pagedList = ['tasks', 'work'].includes(collection);
+  if (pagedList) {
+    listQuery.set('page', String(listPage));
+    listQuery.set('pageSize', '25');
+    if (collection === 'tasks') {
+      if (taskQuery.trim()) listQuery.set('search', taskQuery.trim());
+      if (taskStatus) listQuery.set('status', taskStatus);
+      if (taskPriority) listQuery.set('priority', taskPriority);
+      if (taskAssignee) listQuery.set('assigneeId', taskAssignee);
+      if (overdueOnly) listQuery.set('overdue', 'true');
+    } else {
+      if (workStatus) listQuery.set('status', workStatus);
+      if (workService) listQuery.set('serviceId', workService);
+    }
+  }
+  const records = useResource(
+    base + (listQuery.size ? '?' + listQuery : ''),
+    revision,
+  );
+  const recordRows = Array.isArray(records.data)
+    ? records.data
+    : (records.data?.items ?? []);
+  const totalRecords = records.data?.total ?? recordRows.length;
+  const listResource = { ...records, data: recordRows };
   const serviceSlots = useResource(
     collection === 'work'
-      ? urlWithScope('/work/schedule-slots', filterScope)
+      ? (() => {
+          const query = new URLSearchParams(scopeParams(filterScope));
+          query.set('page', String(schedulePage));
+          query.set('pageSize', '25');
+          return '/work/schedule-slots?' + query;
+        })()
       : null,
     revision,
   );
+  const scheduleSlots = Array.isArray(serviceSlots.data)
+    ? serviceSlots.data
+    : (serviceSlots.data?.items ?? []);
   const pace = useResource(
     collection === 'work'
       ? (() => {
@@ -1316,14 +1514,7 @@ export function Records({
     selection ? base + '/' + selection : null,
     revision,
   );
-  const visibleRecords =
-    collection === 'work' && records.data
-      ? records.data.filter(
-          (row) =>
-            (!workStatus || row.status === workStatus) &&
-            (!workService || row.serviceId === workService),
-        )
-      : records.data;
+  const visibleRecords = recordRows;
   const scopeName = (record) =>
     options.find((scope) => scopeKey(scope) === scopeKey(record))?.label ??
     'Assigned scope';
@@ -1368,6 +1559,8 @@ export function Records({
               onChange={(next) => {
                 setFilter(next);
                 setScopeId(next);
+                setListPage(1);
+                setSchedulePage(1);
                 open(null);
               }}
             />
@@ -1514,16 +1707,18 @@ export function Records({
         </Card>
       )}
       {collection === 'work' && (
-        <Card className="grid gap-3" title="Scheduled service work">
-          <h2>Scheduled service work</h2>
+        <Card
+          className="grid gap-3"
+          title={`Scheduled service work · ${serviceSlots.data?.total ?? scheduleSlots.length}`}
+        >
           <Notice error={serviceSlots.error} />
           {serviceSlots.pending && <Notice>Loading scheduled slots…</Notice>}
           {!serviceSlots.pending &&
             !serviceSlots.error &&
-            !serviceSlots.data?.length && (
+            !scheduleSlots.length && (
               <EmptyState>No scheduled service slots are pending.</EmptyState>
             )}
-          {!!serviceSlots.data?.length && (
+          {!!scheduleSlots.length && (
             <Table>
               <thead>
                 <tr>
@@ -1535,7 +1730,7 @@ export function Records({
                 </tr>
               </thead>
               <tbody>
-                {serviceSlots.data.map((slot) => (
+                {scheduleSlots.map((slot) => (
                   <tr key={slot.id}>
                     <td>{slot.name}</td>
                     <td>{new Date(slot.dueAt).toLocaleDateString()}</td>
@@ -1568,6 +1763,16 @@ export function Records({
               </tbody>
             </Table>
           )}
+          {(serviceSlots.data?.total ?? 0) > 25 && (
+            <Pagination
+              page={serviceSlots.data.page}
+              pages={Math.ceil(
+                serviceSlots.data.total / serviceSlots.data.pageSize,
+              )}
+              onPageChange={setSchedulePage}
+              label="Scheduled service work pages"
+            />
+          )}
         </Card>
       )}
       {collection === 'work' &&
@@ -1585,14 +1790,20 @@ export function Records({
             <SearchInput
               aria-label="Search tasks"
               value={taskQuery}
-              onChange={(event) => setTaskQuery(event.target.value)}
+              onChange={(event) => {
+                setListPage(1);
+                setTaskQuery(event.target.value);
+              }}
               placeholder="Search tasks"
               className="max-w-sm"
             />
             <FilterSelect
               label="Status"
               value={taskStatus}
-              onChange={(event) => setTaskStatus(event.target.value)}
+              onChange={(event) => {
+                setListPage(1);
+                setTaskStatus(event.target.value);
+              }}
             >
               <option value="">All statuses</option>
               {['todo', 'in_progress', 'blocked', 'done'].map((value) => (
@@ -1604,7 +1815,10 @@ export function Records({
             <FilterSelect
               label="Priority"
               value={taskPriority}
-              onChange={(event) => setTaskPriority(event.target.value)}
+              onChange={(event) => {
+                setListPage(1);
+                setTaskPriority(event.target.value);
+              }}
             >
               <option value="">All priorities</option>
               {['low', 'normal', 'high', 'urgent'].map((value) => (
@@ -1616,34 +1830,31 @@ export function Records({
             <FilterSelect
               label="Assignee"
               value={taskAssignee}
-              onChange={(event) => setTaskAssignee(event.target.value)}
+              onChange={(event) => {
+                setListPage(1);
+                setTaskAssignee(event.target.value);
+              }}
             >
               <option value="">All assignees</option>
               {user?.id && (
                 <option value={user.id}>My tasks ({user.name})</option>
               )}
-              {[
-                ...new Map(
-                  (records.data ?? [])
-                    .filter(
-                      (row) => row.assigneeId && row.assigneeId !== user?.id,
-                    )
-                    .map((row) => [
-                      row.assigneeId,
-                      row.assigneeName ?? row.assigneeId,
-                    ]),
-                ).entries(),
-              ].map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
+              {(records.data?.assignees ?? [])
+                .filter(({ id }) => id !== user?.id)
+                .map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
             </FilterSelect>
             <label className="flex min-h-10 items-center gap-2 text-sm">
               <Input
                 type="checkbox"
                 checked={overdueOnly}
-                onChange={(event) => setOverdueOnly(event.target.checked)}
+                onChange={(event) => {
+                  setListPage(1);
+                  setOverdueOnly(event.target.checked);
+                }}
               />
               Overdue only
             </label>
@@ -1664,7 +1875,10 @@ export function Records({
             <FilterSelect
               label="Status"
               value={workStatus}
-              onChange={(event) => setWorkStatus(event.target.value)}
+              onChange={(event) => {
+                setListPage(1);
+                setWorkStatus(event.target.value);
+              }}
             >
               <option value="">All statuses</option>
               {['draft', 'delivered', 'void'].map((value) => (
@@ -1676,17 +1890,13 @@ export function Records({
             <FilterSelect
               label="Service"
               value={workService}
-              onChange={(event) => setWorkService(event.target.value)}
+              onChange={(event) => {
+                setListPage(1);
+                setWorkService(event.target.value);
+              }}
             >
               <option value="">All services</option>
-              {[
-                ...new Map(
-                  (records.data ?? []).map((row) => [
-                    row.serviceId,
-                    row.serviceName ?? row.serviceId,
-                  ]),
-                ).entries(),
-              ].map(([id, name]) => (
+              {(records.data?.services ?? []).map(({ id, name }) => (
                 <option key={id} value={id}>
                   {name}
                 </option>
@@ -1695,14 +1905,80 @@ export function Records({
           </div>
         </FilterToolbar>
       )}
+      {['tasks', 'work'].includes(collection) && records.data?.summary && (
+        <section
+          className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+          aria-label={
+            collection === 'tasks' ? 'Task totals' : 'Delivery totals'
+          }
+        >
+          {collection === 'tasks' ? (
+            <>
+              <StatCard
+                label="Matching tasks"
+                value={records.data.summary.total}
+                icon={ClipboardList}
+                tone="primary"
+                note="Search, assignee, priority and scope applied; status and overdue filters are excluded"
+              />
+              <StatCard
+                label="Open tasks"
+                value={records.data.summary.open}
+                icon={Clock3}
+                tone="info"
+              />
+              <StatCard
+                label="Blocked"
+                value={records.data.summary.blocked}
+                icon={TriangleAlert}
+                tone="danger"
+              />
+              <StatCard
+                label="Overdue"
+                value={records.data.summary.overdue}
+                icon={TriangleAlert}
+                tone="warning"
+              />
+            </>
+          ) : (
+            <>
+              <StatCard
+                label="Matching work entries"
+                value={records.data.summary.total}
+                icon={ClipboardList}
+                tone="primary"
+                note="All matching records; the status filter is excluded"
+              />
+              <StatCard
+                label="Delivered"
+                value={records.data.summary.delivered}
+                icon={ClipboardList}
+                tone="success"
+              />
+              <StatCard
+                label="Draft entries"
+                value={records.data.summary.draft}
+                icon={CircleDashed}
+                tone="warning"
+              />
+              <StatCard
+                label="Void"
+                value={records.data.summary.void}
+                icon={TriangleAlert}
+                tone="danger"
+              />
+            </>
+          )}
+        </section>
+      )}
       {collection !== 'tasks' && (
         <LoadState
-          resource={records}
+          resource={listResource}
           empty={'No ' + labels[collection].toLowerCase() + ' records to show.'}
         />
       )}
       {collection === 'tasks' && (
-        <LoadState resource={records} empty="No tasks to show." />
+        <LoadState resource={listResource} empty="No tasks to show." />
       )}
       {collection === 'tasks' &&
         filterScope &&
@@ -1711,7 +1987,7 @@ export function Records({
         )}
       {collection !== 'tasks' && !!visibleRecords?.length && (
         <Card
-          title={`${labels[collection]} · ${visibleRecords.length}`}
+          title={`${labels[collection]} · ${totalRecords}`}
           action={
             collection === 'work' ? (
               <TableDensityToggle value={density} onChange={setDensity} />
@@ -1759,19 +2035,9 @@ export function Records({
         </Card>
       )}
       {collection === 'tasks' &&
-        records.data?.length > 0 &&
+        recordRows.length > 0 &&
         (() => {
-          const visible = records.data.filter(
-            (row) =>
-              (!taskStatus || row.status === taskStatus) &&
-              (!taskPriority || row.priority === taskPriority) &&
-              (!taskAssignee || row.assigneeId === taskAssignee) &&
-              (!overdueOnly || row.overdue) &&
-              (!taskQuery ||
-                (row.name + ' ' + row.description)
-                  .toLowerCase()
-                  .includes(taskQuery.toLowerCase())),
-          );
+          const visible = recordRows;
           return taskView === 'board' ? (
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               {['todo', 'in_progress', 'blocked', 'done'].map((status) => (
@@ -1805,7 +2071,7 @@ export function Records({
             </div>
           ) : (
             <Card
-              title={`Tasks · ${visible.length}`}
+              title={`Tasks · ${totalRecords}`}
               action={
                 <TableDensityToggle value={density} onChange={setDensity} />
               }
@@ -1858,6 +2124,14 @@ export function Records({
             </Card>
           );
         })()}
+      {pagedList && totalRecords > 0 && (
+        <Pagination
+          page={listPage}
+          pages={Math.ceil(totalRecords / 25)}
+          onPageChange={setListPage}
+          label={labels[collection] + ' pages'}
+        />
+      )}
       <Notice error={selected.error} />
       {selected.pending && <Notice>Loading details…</Notice>}
       {selected.data && ['tasks', 'work'].includes(collection) && (

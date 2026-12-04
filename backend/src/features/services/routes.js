@@ -41,6 +41,11 @@ const filterInput = z.strictObject({
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
 });
+const templateFilterInput = z.strictObject({
+  search: z.string().trim().max(120).default(''),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(20),
+});
 const reasonInput = z.strictObject({
   reason: z.string().trim().min(1).max(2000),
   effectiveAt: z.iso
@@ -375,11 +380,10 @@ export function serviceRoutes(db) {
                 ],
               }
             : {};
-    const query = await recordQuery(db, request.auth, module, 'view', {
+    const baseQuery = await recordQuery(db, request.auth, module, 'view', {
       ...(filter.clientId && { clientId: filter.clientId }),
       ...(filter.projectId && { projectId: filter.projectId }),
       ...(filter.category !== 'all' && { category: filter.category }),
-      ...statusQuery,
       ...(filter.search && {
         $or: [
           {
@@ -397,6 +401,7 @@ export function serviceRoutes(db) {
         ],
       }),
     });
+    const query = { ...baseQuery, ...statusQuery };
     const rows = await services
       .find(query)
       .sort({ updatedAt: -1, _id: -1 })
@@ -404,6 +409,21 @@ export function serviceRoutes(db) {
       .limit(filter.pageSize)
       .toArray();
     const total = await services.countDocuments(query);
+    const pauseClause = {
+      pauses: {
+        $elemMatch: {
+          from: { $lte: today },
+          $or: [{ through: null }, { through: { $gte: today } }],
+        },
+      },
+    };
+    const [portfolioTotal, ended, paused] = await Promise.all([
+      services.countDocuments(baseQuery),
+      services.countDocuments({ $and: [baseQuery, { status: 'ended' }] }),
+      services.countDocuments({
+        $and: [baseQuery, pauseClause, { status: { $ne: 'ended' } }],
+      }),
+    ]);
     const items = await Promise.all(
       rows.map(async (record) => {
         const periods = (record.deliverables ?? []).map((item) =>
@@ -454,6 +474,12 @@ export function serviceRoutes(db) {
       page: filter.page,
       pageSize: filter.pageSize,
       total,
+      summary: {
+        total: portfolioTotal,
+        active: Math.max(0, portfolioTotal - ended - paused),
+        paused,
+        ended,
+      },
     });
   });
   router.get('/services/:id', permit('view'), async (request, response) =>
@@ -712,9 +738,51 @@ export function serviceRoutes(db) {
   router.get(
     '/service-templates',
     permit('view'),
-    async (_request, response) => {
-      const rows = await templates.find(active).sort({ name: 1 }).toArray();
-      response.json(rows.map(templateView));
+    async (request, response) => {
+      const filter = read(templateFilterInput, {
+        search: request.query.search,
+        page: request.query.page,
+        pageSize: request.query.pageSize,
+      });
+      const query = {
+        ...active,
+        ...(filter.search && {
+          $or: [
+            {
+              name: {
+                $regex: filter.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                $options: 'i',
+              },
+            },
+            {
+              code: {
+                $regex: filter.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                $options: 'i',
+              },
+            },
+          ],
+        }),
+      };
+      if (!Object.hasOwn(request.query, 'page')) {
+        const rows = await templates.find(query).sort({ name: 1 }).toArray();
+        response.json(rows.map(templateView));
+        return;
+      }
+      const [rows, total] = await Promise.all([
+        templates
+          .find(query)
+          .sort({ name: 1, _id: 1 })
+          .skip((filter.page - 1) * filter.pageSize)
+          .limit(filter.pageSize)
+          .toArray(),
+        templates.countDocuments(query),
+      ]);
+      response.json({
+        items: rows.map(templateView),
+        page: filter.page,
+        pageSize: filter.pageSize,
+        total,
+      });
     },
   );
   router.get(

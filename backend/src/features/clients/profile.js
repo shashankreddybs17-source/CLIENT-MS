@@ -10,21 +10,73 @@ const contactEmail = z
   .toLowerCase()
   .max(254)
   .pipe(z.email().or(z.literal('')));
+const contactRoles = z
+  .array(
+    z.enum([
+      'decision_maker',
+      'marketing',
+      'technical',
+      'approval',
+      'accounts',
+      'operations',
+      'escalation',
+      'general',
+    ]),
+  )
+  .max(8)
+  .default(['general']);
 const contacts = z
   .array(
     z.strictObject({
       name,
       email: contactEmail.default(''),
       phone: shortText.default(''),
+      whatsapp: shortText.default(''),
+      designation: shortText.default(''),
+      department: shortText.default(''),
+      roles: contactRoles,
+      primary: z.boolean().default(false),
+      preferredChannel: z
+        .enum(['email', 'phone', 'whatsapp', 'none'])
+        .default('none'),
+      notes: z.string().trim().max(2000).default(''),
+      status: z.enum(['active', 'inactive']).default('active'),
     }),
   )
-  .max(20);
+  .max(20)
+  .refine(
+    (people) => people.filter((person) => person.primary).length <= 1,
+    'Only one contact can be marked as primary.',
+  );
 const fields = {
   name,
+  legalName: shortText,
+  companySize: z
+    .enum(['solo', 'small', 'medium', 'large', 'enterprise', ''])
+    .default(''),
+  clientType: z
+    .enum(['individual', 'business', 'enterprise'])
+    .default('business'),
+  subIndustry: shortText,
+  phoneCountryCode: shortText,
+  addressLine1: shortText,
+  addressLine2: shortText,
+  city: shortText,
+  state: shortText,
+  postalCode: shortText,
+  country: shortText,
+  timezone: shortText,
+  preferredLanguage: shortText,
+  socialUrls: z.record(z.string(), z.string().trim().max(2048)).default({}),
+  priority: z
+    .enum(['standard', 'high', 'strategic', 'vip'])
+    .default('standard'),
+  tags: z.array(shortText).max(50).default([]),
   contacts,
   email: contactEmail,
   phone: shortText,
   website: httpLink.or(z.literal('')),
+  logoUrl: httpLink.or(z.literal('')),
   industry: shortText,
   address: z.string().trim().max(1000),
   status: z.enum(states),
@@ -61,10 +113,27 @@ export function clientProfile(record = {}) {
     (record.contactName ? [{ name: record.contactName, email, phone }] : []);
   return {
     name: record.name,
+    legalName: record.legalName ?? '',
+    companySize: record.companySize ?? '',
+    clientType: record.clientType ?? 'business',
+    subIndustry: record.subIndustry ?? '',
+    phoneCountryCode: record.phoneCountryCode ?? '',
+    addressLine1: record.addressLine1 ?? '',
+    addressLine2: record.addressLine2 ?? '',
+    city: record.city ?? '',
+    state: record.state ?? '',
+    postalCode: record.postalCode ?? '',
+    country: record.country ?? '',
+    timezone: record.timezone ?? '',
+    preferredLanguage: record.preferredLanguage ?? '',
+    socialUrls: record.socialUrls ?? {},
+    priority: record.priority ?? 'standard',
+    tags: record.tags ?? [],
     contacts: people,
     email,
     phone,
     website: record.website ?? '',
+    logoUrl: record.logoUrl ?? '',
     industry: record.industry ?? '',
     address: record.address ?? '',
     status: clientStatus(record.status),
@@ -171,9 +240,13 @@ export function clientView(record, { notes = false, brief = false } = {}) {
   const profile = clientProfile(record);
   const result = {
     id: String(record._id),
+    clientRef: record.clientRef ?? `CL-${String(record._id).toUpperCase()}`,
     name: profile.name,
     email: profile.email,
     industry: profile.industry,
+    clientType: profile.clientType,
+    priority: profile.priority,
+    tags: profile.tags,
     status: profile.status,
     archivedAt: record.archivedAt ?? null,
     shared: record.shared === true,
@@ -181,6 +254,10 @@ export function clientView(record, { notes = false, brief = false } = {}) {
   if (brief) return result;
   return {
     ...profile,
+    contacts: profile.contacts.map(({ notes: contactNotes, ...contact }) => ({
+      ...contact,
+      ...(notes && { notes: contactNotes }),
+    })),
     ...result,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,

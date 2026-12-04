@@ -45,9 +45,31 @@ const directoryInput = z.strictObject({
   ...pageInfo,
   search: z.string().trim().max(120).default(''),
   status: z.enum(['all', 'archived', ...states]).default('all'),
-  health: z.enum(['all', 'green', 'amber', 'red']).default('all'),
+  health: z.enum(['all', 'green', 'amber', 'red', 'attention']).default('all'),
   ownerId: objectId.optional(),
-  sort: z.enum(['name', 'health_worst']).default('name'),
+  backupOwnerId: objectId.optional(),
+  industry: z.string().trim().max(120).optional(),
+  clientType: z.enum(['individual', 'business', 'enterprise']).optional(),
+  priority: z.enum(['standard', 'high', 'strategic', 'vip']).optional(),
+  tag: z.string().trim().max(120).optional(),
+  healthMin: z.coerce.number().int().min(0).max(100).optional(),
+  healthMax: z.coerce.number().int().min(0).max(100).optional(),
+  teamMemberId: objectId.optional(),
+  serviceId: objectId.optional(),
+  unassigned: z.literal('true').optional(),
+  onboarding: z.enum(['in_progress', 'complete']).optional(),
+  startFrom: z.iso.date().optional(),
+  startTo: z.iso.date().optional(),
+  sort: z
+    .enum([
+      'name',
+      'created_newest',
+      'updated_newest',
+      'start_date',
+      'last_activity',
+      'health_worst',
+    ])
+    .default('name'),
 });
 const detailInput = z.strictObject({ archived: z.literal('true').optional() });
 const activityInput = detailInput.extend({
@@ -55,8 +77,33 @@ const activityInput = detailInput.extend({
   pageSize: pageInfo.pageSize.default(30),
 });
 const staffInput = z.strictObject({ userId: objectId });
+const duplicateCheckInput = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  emails: z
+    .array(z.string().trim().toLowerCase().pipe(z.email()))
+    .max(20)
+    .default([]),
+});
+const lifecyclePreviewInput = z.strictObject({ status: z.enum(states) });
+const communicationInput = z.strictObject({
+  channel: z.enum(['call', 'email', 'whatsapp', 'meeting', 'other']),
+  direction: z.enum(['inbound', 'outbound', 'internal']),
+  contactName: z.string().trim().max(120).default(''),
+  summary: z.string().trim().min(1).max(3000),
+  occurredAt: z.iso.datetime().optional(),
+  followUpAt: z.iso.date().nullable().default(null),
+});
+const clientUpdateInput = clientChanges.extend({
+  lifecycleReason: z
+    .string()
+    .trim()
+    .max(1000)
+    .refine((value) => value.length === 0 || value.length >= 10)
+    .optional(),
+  lifecycleEffectiveAt: z.iso.date().optional(),
+});
 
-function directoryFilter(status, search) {
+function directoryFilter(status, search, filters = {}) {
   const query =
     status === 'archived' ? { archivedAt: { $ne: null } } : { ...active };
   if (status === 'active') query.status = { $in: ['active', null] };
@@ -68,15 +115,38 @@ function directoryFilter(status, search) {
       'i',
     );
     query.$or = [
+      'clientRef',
       'name',
+      'legalName',
       'email',
+      'phone',
       'contactEmail',
       'contactName',
       'contacts.name',
       'contacts.email',
+      'contacts.phone',
+      'tags',
       'industry',
     ].map((key) => ({ [key]: expression }));
   }
+  const conditions = [];
+  if (query.$or) conditions.push({ $or: query.$or });
+  delete query.$or;
+  for (const [key, value] of Object.entries(filters))
+    if (
+      !['startFrom', 'startTo'].includes(key) &&
+      value !== undefined &&
+      value !== ''
+    )
+      conditions.push({ [key]: value });
+  if (filters.startFrom || filters.startTo) {
+    const dateRange = {
+      ...(filters.startFrom && { $gte: filters.startFrom }),
+      ...(filters.startTo && { $lte: filters.startTo }),
+    };
+    conditions.push({ startDate: dateRange });
+  }
+  if (conditions.length) query.$and = conditions;
   return query;
 }
 
@@ -108,8 +178,39 @@ export function clientRoutes(db) {
   }
 
   async function assertNotes(request, changes, id) {
-    if (Object.hasOwn(changes, 'internalNotes') && !notesAllowed(request))
+    const submittedContacts =
+      request.body?.contacts ?? request.body?.data?.contacts;
+    const hasContactNotes = Array.isArray(submittedContacts)
+      ? submittedContacts.some(
+          (contact) =>
+            contact &&
+            typeof contact === 'object' &&
+            Object.hasOwn(contact, 'notes'),
+        )
+      : false;
+    if (
+      !notesAllowed(request) &&
+      (Object.hasOwn(changes, 'internalNotes') || hasContactNotes)
+    )
       await deny(db, request, module, notesGrant, id);
+  }
+
+  function preserveContactNotes(request, changes, existing) {
+    if (!Array.isArray(changes.contacts) || notesAllowed(request)) return;
+    const previous = existing?.contacts ?? [];
+    changes.contacts = changes.contacts.map((contact) => {
+      const match = previous.find(
+        (candidate) =>
+          candidate.name?.trim().toLowerCase() ===
+            contact.name.trim().toLowerCase() &&
+          candidate.email?.trim().toLowerCase() ===
+            contact.email.trim().toLowerCase(),
+      );
+      return {
+        ...contact,
+        notes: match?.notes ?? '',
+      };
+    });
   }
 
   function log(request, action, id, details) {
@@ -121,6 +222,101 @@ export function clientRoutes(db) {
       details,
     });
   }
+
+  const drafts = db.collection('clientDrafts');
+  const clientDraftSetup = z.strictObject({
+    serviceTemplateIds: z.array(objectId).max(30).default([]),
+    teamMemberIds: z.array(objectId).max(100).default([]),
+    accountOwnerId: objectId.nullable().default(null),
+    backupOwnerId: objectId.nullable().default(null),
+    onboardingTemplateId: objectId.nullable().default(null),
+    projectTemplateId: objectId.nullable().default(null),
+    projectName: z.string().trim().max(120).default(''),
+    projectStartDate: z.iso.date().nullable().default(null),
+  });
+  const clientDraftInput = z.strictObject({
+    draftId: objectId.optional(),
+    data: clientChanges,
+    setup: clientDraftSetup.default({}),
+  });
+
+  // Drafts contain private contact and company information. Keep them scoped
+  // to the creating account and apply the same internal-notes permission as
+  // saved client profiles.
+  router.get('/clients/drafts', permit('create'), async (request, response) => {
+    const rows = await drafts
+      .find({ createdBy: request.auth.user._id })
+      .sort({ updatedAt: -1 })
+      .limit(20)
+      .toArray();
+    response.json(
+      rows.map(({ _id, data, setup, updatedAt }) => ({
+        id: String(_id),
+        data: notesAllowed(request)
+          ? data
+          : {
+              ...data,
+              internalNotes: undefined,
+              contacts: data.contacts?.map(
+                ({ notes: _notes, ...person }) => person,
+              ),
+            },
+        setup: setup ?? {},
+        updatedAt,
+      })),
+    );
+  });
+  router.post(
+    '/clients/drafts',
+    permit('create'),
+    async (request, response) => {
+      const { draftId, data, setup } = read(clientDraftInput, request.body);
+      await assertNotes(request, data);
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const id = draftId ?? new ObjectId();
+      const scope = { _id: id, createdBy: request.auth.user._id };
+      if (draftId && !(await drafts.findOne(scope, { projection: { _id: 1 } })))
+        throw new HttpError(404, 'Draft not found.', 'NOT_FOUND');
+      await drafts.updateOne(
+        scope,
+        {
+          $set: { data, setup, updatedAt: now, expiresAt },
+          $setOnInsert: { createdBy: request.auth.user._id, createdAt: now },
+        },
+        { upsert: !draftId },
+      );
+      await audit(db, request, {
+        action: 'draft_save',
+        module,
+        recordId: id,
+        details: {},
+      });
+      response
+        .status(draftId ? 200 : 201)
+        .json({ id: String(id), updatedAt: now });
+    },
+  );
+  router.delete(
+    '/clients/drafts/:id',
+    permit('create'),
+    async (request, response) => {
+      const id = recordId(request);
+      const removed = await drafts.deleteOne({
+        _id: id,
+        createdBy: request.auth.user._id,
+      });
+      if (!removed.deletedCount)
+        throw new HttpError(404, 'Draft not found.', 'NOT_FOUND');
+      await audit(db, request, {
+        action: 'draft_delete',
+        module,
+        recordId: id,
+        details: {},
+      });
+      response.sendStatus(204);
+    },
+  );
 
   async function protectConflict(request, operation) {
     try {
@@ -155,22 +351,162 @@ export function clientRoutes(db) {
     '/clients/directory',
     permit('view'),
     async (request, response) => {
-      const { page, pageSize, search, status, health, ownerId, sort } = read(
-        directoryInput,
-        request.query,
-      );
+      const {
+        page,
+        pageSize,
+        search,
+        status,
+        health,
+        ownerId,
+        backupOwnerId,
+        industry,
+        clientType,
+        priority,
+        tag,
+        healthMin,
+        healthMax,
+        teamMemberId,
+        serviceId,
+        unassigned,
+        onboarding,
+        startFrom,
+        startTo,
+        sort,
+      } = read(directoryInput, request.query);
+      if (serviceId && !grants(request.auth.role, 'services', 'view'))
+        await deny(db, request, 'services', 'view', serviceId);
       let query = await filter(
         request,
         'view',
-        directoryFilter(status, search),
+        directoryFilter(status, search, {
+          ...(ownerId && { accountOwnerId: ownerId }),
+          ...(backupOwnerId && { backupOwnerId }),
+          ...(industry && { industry }),
+          ...(clientType && { clientType }),
+          ...(priority && { priority }),
+          ...(tag && { tags: tag }),
+          ...(unassigned && {
+            $or: [
+              { accountOwnerId: null },
+              { accountOwnerId: { $exists: false } },
+            ],
+          }),
+          startFrom,
+          startTo,
+        }),
       );
-      if (ownerId) query = { $and: [query, { accountOwnerId: ownerId }] };
+      if (
+        healthMin !== undefined &&
+        healthMax !== undefined &&
+        healthMin > healthMax
+      )
+        throw new HttpError(
+          400,
+          'Minimum health score cannot exceed maximum.',
+          'INVALID_HEALTH_RANGE',
+        );
+      if (teamMemberId) {
+        const [clientIds, projectIds] = await Promise.all([
+          db.collection('assignments').distinct('clientId', {
+            userId: teamMemberId,
+            projectId: null,
+          }),
+          db.collection('assignments').distinct('projectId', {
+            userId: teamMemberId,
+            projectId: { $ne: null },
+          }),
+        ]);
+        const projectClientIds = projectIds.length
+          ? await db.collection('projects').distinct('clientId', {
+              _id: { $in: projectIds },
+            })
+          : [];
+        query = {
+          $and: [query, { _id: { $in: [...clientIds, ...projectClientIds] } }],
+        };
+      }
+      if (serviceId) {
+        const service = await db
+          .collection('services')
+          .findOne(
+            { _id: serviceId, archivedAt: null },
+            { projection: { clientId: 1, projectId: 1 } },
+          );
+        let clientIds = [];
+        if (service?.clientId) clientIds = [service.clientId];
+        else if (service?.projectId) {
+          const project = await db
+            .collection('projects')
+            .findOne(
+              { _id: service.projectId, archivedAt: null },
+              { projection: { clientId: 1 } },
+            );
+          if (project?.clientId) clientIds = [project.clientId];
+        }
+        query = { $and: [query, { _id: { $in: clientIds } }] };
+      }
+      if (onboarding) {
+        const onboardingItems = db.collection('clientOnboardingItems');
+        const candidates = await clients
+          .find(query, { projection: { _id: 1 } })
+          .toArray();
+        const candidateIds = candidates.map(({ _id }) => _id);
+        if (onboarding === 'in_progress' && candidateIds.length) {
+          const onboardingClientIds = await onboardingItems.distinct(
+            'clientId',
+            {
+              clientId: { $in: candidateIds },
+              archivedAt: null,
+              status: { $nin: ['done', 'skipped'] },
+            },
+          );
+          query = { $and: [query, { _id: { $in: onboardingClientIds } }] };
+        } else if (candidateIds.length) {
+          const [withItems, inProgress] = await Promise.all([
+            onboardingItems.distinct('clientId', {
+              clientId: { $in: candidateIds },
+              archivedAt: null,
+            }),
+            onboardingItems.distinct('clientId', {
+              clientId: { $in: candidateIds },
+              archivedAt: null,
+              status: { $nin: ['done', 'skipped'] },
+            }),
+          ]);
+          const inProgressIds = new Set(inProgress.map(String));
+          query = {
+            $and: [
+              query,
+              {
+                _id: {
+                  $in: withItems.filter((id) => !inProgressIds.has(String(id))),
+                },
+              },
+            ],
+          };
+        } else {
+          query = { $and: [query, { _id: { $in: [] } }] };
+        }
+      }
       let rows = await clients
         .find(query, { projection: { internalNotes: 0 } })
-        .sort({ name: 1, _id: 1 })
+        .sort(
+          sort === 'created_newest'
+            ? { createdAt: -1, _id: -1 }
+            : sort === 'updated_newest'
+              ? { updatedAt: -1, _id: -1 }
+              : sort === 'start_date'
+                ? { startDate: 1, name: 1, _id: 1 }
+                : { name: 1, _id: 1 },
+        )
         .toArray();
       const healthAllowed = grants(request.auth.role, module, 'health.view');
-      if (health !== 'all' || sort === 'health_worst') {
+      if (
+        health !== 'all' ||
+        sort === 'health_worst' ||
+        healthMin !== undefined ||
+        healthMax !== undefined
+      ) {
         if (!healthAllowed) await deny(db, request, module, 'health.view');
       }
       if (healthAllowed) {
@@ -185,8 +521,14 @@ export function clientRoutes(db) {
           ...row,
           health: byId.get(String(row._id)),
         }));
-        if (health !== 'all')
+        if (health === 'attention')
+          rows = rows.filter((row) => row.health.status !== 'green');
+        else if (health !== 'all')
           rows = rows.filter((row) => row.health.status === health);
+        if (healthMin !== undefined)
+          rows = rows.filter((row) => row.health.score >= healthMin);
+        if (healthMax !== undefined)
+          rows = rows.filter((row) => row.health.score <= healthMax);
         if (sort === 'health_worst')
           rows.sort(
             (a, b) =>
@@ -194,20 +536,96 @@ export function clientRoutes(db) {
           );
       }
       const total = rows.length;
-      const ownerIds = [
+      const optionScope = await filter(request, 'view', active);
+      const [ownerIds, industries, scopedClientIds] = await Promise.all([
+        clients.distinct('accountOwnerId', optionScope),
+        clients.distinct('industry', optionScope),
+        clients.distinct('_id', optionScope),
+      ]);
+      const scopedProjectIds = scopedClientIds.length
+        ? await db.collection('projects').distinct('_id', {
+            clientId: { $in: scopedClientIds },
+            ...active,
+          })
+        : [];
+      const [assignedUserIds, serviceOptions] = scopedClientIds.length
+        ? await Promise.all([
+            db.collection('assignments').distinct('userId', {
+              $or: [
+                { clientId: { $in: scopedClientIds }, projectId: null },
+                { projectId: { $in: scopedProjectIds } },
+              ],
+            }),
+            db
+              .collection('services')
+              .find(
+                {
+                  ...active,
+                  $or: [
+                    { clientId: { $in: scopedClientIds } },
+                    { projectId: { $in: scopedProjectIds } },
+                  ],
+                },
+                { projection: { name: 1 } },
+              )
+              .sort({ name: 1 })
+              .toArray(),
+          ])
+        : [[], []];
+      const teamMembers = assignedUserIds.length
+        ? await db
+            .collection('users')
+            .find(
+              {
+                _id: { $in: assignedUserIds },
+                userType: 'staff',
+                status: 'active',
+              },
+              { projection: { name: 1 } },
+            )
+            .sort({ name: 1 })
+            .toArray()
+        : [];
+      const validOwnerIds = [
         ...new Set(
-          rows
-            .map((row) => row.accountOwnerId)
+          [
+            ...ownerIds,
+            ...(await clients.distinct('backupOwnerId', optionScope)),
+          ]
             .filter(Boolean)
             .map(String),
         ),
       ].map((value) => new ObjectId(value));
-      const owners = ownerIds.length
+      const owners = validOwnerIds.length
         ? await db
             .collection('users')
-            .find({ _id: { $in: ownerIds } }, { projection: { name: 1 } })
+            .find({ _id: { $in: validOwnerIds } }, { projection: { name: 1 } })
             .toArray()
         : [];
+      const normalizedIndustries = [
+        ...new Set(industries.filter(Boolean)),
+      ].sort();
+      if (sort === 'last_activity' && rows.length) {
+        const activity = await db
+          .collection('auditLogs')
+          .aggregate([
+            { $match: { clientId: { $in: rows.map(({ _id }) => _id) } } },
+            { $sort: { createdAt: -1 } },
+            {
+              $group: { _id: '$clientId', createdAt: { $first: '$createdAt' } },
+            },
+          ])
+          .toArray();
+        const activityByClient = new Map(
+          activity.map((item) => [String(item._id), item.createdAt]),
+        );
+        rows.sort(
+          (a, b) =>
+            (activityByClient.get(String(b._id))?.getTime?.() ?? 0) -
+              (activityByClient.get(String(a._id))?.getTime?.() ?? 0) ||
+            a.name.localeCompare(b.name),
+        );
+      }
       rows = rows.slice((page - 1) * pageSize, page * pageSize);
       const details = await Promise.all(
         rows.map(async (record) => {
@@ -250,6 +668,75 @@ export function clientRoutes(db) {
         page,
         pageSize,
         owners: owners.map(({ _id, name }) => ({ id: String(_id), name })),
+        industries: normalizedIndustries,
+        teamMembers: teamMembers.map(({ _id, name }) => ({
+          id: String(_id),
+          name,
+        })),
+        serviceOptions: grants(request.auth.role, 'services', 'view')
+          ? serviceOptions.map(({ _id, name }) => ({
+              id: String(_id),
+              name,
+            }))
+          : [],
+      });
+    },
+  );
+
+  router.get(
+    '/clients/portfolio',
+    permit('view'),
+    async (request, response) => {
+      const scope = await filter(request, 'view', active);
+      const [total, activeCount, paused, unassigned, clientIds] =
+        await Promise.all([
+          clients.countDocuments(scope),
+          clients.countDocuments({
+            $and: [scope, { status: { $in: ['active', null] } }],
+          }),
+          clients.countDocuments({ $and: [scope, { status: 'paused' }] }),
+          clients.countDocuments({
+            $and: [
+              scope,
+              {
+                $or: [
+                  { accountOwnerId: null },
+                  { accountOwnerId: { $exists: false } },
+                ],
+              },
+            ],
+          }),
+          clients.distinct('_id', scope),
+        ]);
+      const onboardingIds = clientIds.length
+        ? await db.collection('clientOnboardingItems').distinct('clientId', {
+            clientId: { $in: clientIds },
+            archivedAt: null,
+            status: { $nin: ['done', 'skipped'] },
+          })
+        : [];
+      let atRisk = null;
+      let attention = null;
+      if (grants(request.auth.role, module, 'health.view')) {
+        const current = await clients
+          .find(scope, { projection: { name: 1, status: 1 } })
+          .toArray();
+        const scores = await Promise.all(
+          current.map(async (client) => scoreForClient(db, client)),
+        );
+        atRisk = scores.filter(({ status }) => status === 'red').length;
+        attention = scores.filter(({ status }) => status !== 'green').length;
+      }
+      response.json({
+        total,
+        active: activeCount,
+        onboarding: onboardingIds.length,
+        atRisk,
+        paused,
+        upcomingRenewals: null,
+        unassigned,
+        requiringAttention: attention,
+        scope: request.auth.user.userType === 'admin' ? 'all' : 'assigned',
       });
     },
   );
@@ -282,6 +769,103 @@ export function clientRoutes(db) {
       accountOwnerDeactivatedAt: record.accountOwnerDeactivatedAt ?? null,
     });
   });
+
+  router.get(
+    '/clients/:id/overview',
+    permit('view'),
+    async (request, response) => {
+      const client = await one(request, 'view');
+      const role = request.auth.role;
+      const clientId = client._id;
+      const now = new Date();
+      const metrics = {};
+      const count = (collection, query) =>
+        db
+          .collection(collection)
+          .countDocuments({ archivedAt: null, ...query });
+
+      if (grants(role, 'clients', 'health.view'))
+        metrics.health = await scoreForClient(db, client);
+      if (grants(role, 'services', 'view')) {
+        const services = await clientServices(db, request.auth, clientId);
+        metrics.services = services.filter(
+          (item) => item.status === 'active',
+        ).length;
+      }
+
+      const projects = grants(role, 'projects', 'view')
+        ? await clientProjects(db, request.auth, clientId)
+        : [];
+      if (grants(role, 'projects', 'view'))
+        metrics.projects = projects.filter(
+          (item) => item.status === 'active',
+        ).length;
+      const projectIds = projects.map((project) => new ObjectId(project.id));
+      const projectScoped = (field = 'projectId') => ({
+        $or: [
+          { clientId },
+          ...(projectIds.length ? [{ [field]: { $in: projectIds } }] : []),
+        ],
+      });
+
+      if (grants(role, 'tasks', 'view')) {
+        const taskState = {
+          $nin: ['done', 'completed', 'cancelled', 'archived'],
+        };
+        const taskFilter = projectScoped();
+        metrics.tasks = {
+          open: await count('tasks', { ...taskFilter, status: taskState }),
+          overdue: await count('tasks', {
+            ...taskFilter,
+            status: taskState,
+            dueAt: { $lt: now },
+          }),
+        };
+      }
+      if (grants(role, 'approvals', 'view'))
+        metrics.approvals = await count('approvals', {
+          ...projectScoped(),
+          status: { $in: ['pending', 'internal_pending', 'client_pending'] },
+        });
+      if (grants(role, 'requests', 'view'))
+        metrics.requests = await count('requests', {
+          clientId,
+          status: { $nin: ['resolved', 'closed', 'cancelled'] },
+        });
+      if (grants(role, 'clients', 'onboarding.view')) {
+        const [total, open] = await Promise.all([
+          count('clientOnboardingItems', { clientId }),
+          count('clientOnboardingItems', {
+            clientId,
+            status: { $nin: ['done', 'skipped'] },
+          }),
+        ]);
+        metrics.onboarding = { total, open, done: total - open };
+      }
+      if (grants(role, 'clients', 'contracts.view')) {
+        const today = now.toISOString().slice(0, 10);
+        const horizon = new Date(now.getTime() + 90 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        const upcoming = await db
+          .collection('clientContracts')
+          .find({
+            clientId,
+            archivedAt: null,
+            agreementStatus: 'active',
+            renewalDate: { $gte: today, $lte: horizon },
+          })
+          .sort({ renewalDate: 1 })
+          .project({ renewalDate: 1 })
+          .toArray();
+        metrics.renewals = {
+          upcoming: upcoming.length,
+          nearestDate: upcoming[0]?.renewalDate ?? null,
+        };
+      }
+      response.json({ clientId: String(clientId), calculatedAt: now, metrics });
+    },
+  );
 
   router.get(
     '/clients/:id/profile',
@@ -370,19 +954,141 @@ export function clientRoutes(db) {
       );
     },
   );
+  router.post(
+    '/clients/:id/communications',
+    permit('communications.log'),
+    async (request, response) => {
+      const client = await one(request, 'view');
+      const fields = read(communicationInput, request.body);
+      if (
+        fields.contactName &&
+        !(client.contacts ?? []).some(
+          (person) =>
+            person.status !== 'inactive' &&
+            person.name.trim().toLowerCase() ===
+              fields.contactName.trim().toLowerCase(),
+        )
+      )
+        throw new HttpError(
+          400,
+          'Choose a contact listed on this client profile.',
+          'INVALID_CLIENT_CONTACT',
+        );
+      const occurredAt = fields.occurredAt
+        ? new Date(fields.occurredAt)
+        : new Date();
+      const communication = {
+        channel: fields.channel,
+        direction: fields.direction,
+        contactName: fields.contactName,
+        summary: fields.summary,
+        occurredAt,
+        followUpAt: fields.followUpAt,
+        visibility: 'internal',
+        shared: false,
+      };
+      await log(request, 'communication_log', client._id, communication);
+      response.status(201).json(communication);
+    },
+  );
+
+  router.post(
+    '/clients/duplicate-check',
+    permit('create'),
+    async (request, response) => {
+      const input = read(duplicateCheckInput, request.body);
+      const emails = [...new Set(input.emails.filter(Boolean))];
+      const keys = clientKeys({ name: input.name, email: emails[0] ?? '' });
+      const clauses = [{ nameKey: keys.nameKey }];
+      if (emails.length) clauses.push({ emailKeys: { $in: emails } });
+      const escapeRegex = (value) =>
+        value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const normalizedName = input.name
+        .normalize('NFKC')
+        .trim()
+        .replace(/\s+/g, ' ');
+      const legacyMatch = [
+        {
+          name: {
+            $regex:
+              '^' +
+              normalizedName.split(' ').map(escapeRegex).join('\\s+') +
+              '$',
+            $options: 'i',
+          },
+        },
+        ...emails.flatMap((email) => {
+          const exact = {
+            $regex: '^' + escapeRegex(email) + '$',
+            $options: 'i',
+          };
+          return [
+            { email: exact },
+            { contactEmail: exact },
+            { 'contacts.email': exact },
+          ];
+        }),
+      ];
+      clauses.push({
+        nameKey: { $exists: false },
+        $or: legacyMatch,
+      });
+      const query = await filter(request, 'view', { $or: clauses });
+      const candidates = await clients
+        .find(query, {
+          projection: {
+            name: 1,
+            email: 1,
+            contactEmail: 1,
+            contacts: 1,
+            clientRef: 1,
+            status: 1,
+            archivedAt: 1,
+            nameKey: 1,
+            emailKeys: 1,
+          },
+        })
+        .limit(20)
+        .toArray();
+      const matches = candidates.flatMap((candidate) => {
+        const existing = clientKeys(candidate);
+        const matchedBy = [];
+        if (existing.nameKey === keys.nameKey) matchedBy.push('company name');
+        if (existing.emailKeys.some((email) => emails.includes(email)))
+          matchedBy.push('email address');
+        return matchedBy.length
+          ? [
+              {
+                id: String(candidate._id),
+                name: candidate.name,
+                clientRef: candidate.clientRef ?? null,
+                status: candidate.archivedAt
+                  ? 'archived'
+                  : clientStatus(candidate.status),
+                matchedBy,
+              },
+            ]
+          : [];
+      });
+      response.json({ matches });
+    },
+  );
 
   router.post('/clients', permit('create'), async (request, response) => {
     const changes = read(clientInput, request.body);
     await assertNotes(request, changes);
+    preserveContactNotes(request, changes);
     const profile = mergeClient(undefined, changes);
     const { nameKey, emailKeys } = clientKeys(profile);
     await protectConflict(request, () =>
       assertUniqueClient(clients, { nameKey, emailKeys }),
     );
     const now = new Date();
+    const id = new ObjectId();
     const record = {
       ...profile,
-      _id: new ObjectId(),
+      _id: id,
+      clientRef: `CL-${id.toHexString().toUpperCase()}`,
       nameKey,
       ...(emailKeys.length && { emailKeys }),
       createdAt: now,
@@ -418,8 +1124,23 @@ export function clientRoutes(db) {
 
   router.patch('/clients/:id', permit('edit'), async (request, response) => {
     const record = await one(request, 'edit');
-    const changes = read(clientChanges, request.body);
+    const { lifecycleReason, lifecycleEffectiveAt, ...changes } = read(
+      clientUpdateInput,
+      request.body,
+    );
+    const from = clientStatus(record.status);
+    const statusChanged =
+      changes.status !== undefined && clientStatus(changes.status) !== from;
+    if (statusChanged && !lifecycleReason)
+      throw new HttpError(
+        400,
+        'Provide a reason when changing client status.',
+        'LIFECYCLE_REASON_REQUIRED',
+      );
+    if (statusChanged && !grants(request.auth.role, module, 'lifecycle.edit'))
+      await deny(db, request, module, 'lifecycle.edit', record._id);
     await assertNotes(request, changes, record._id);
+    preserveContactNotes(request, changes, record);
     const profile = mergeClient(record, changes);
     const { nameKey, emailKeys } = clientKeys(profile);
     await protectConflict(request, () =>
@@ -462,12 +1183,31 @@ export function clientRoutes(db) {
     }
     if (Object.keys(changes).some((key) => key !== 'status'))
       await log(request, 'edit', record._id);
-    const from = clientStatus(record.status);
-    if (from !== updated.status)
+    if (from !== updated.status) {
+      const recordedAt = new Date();
+      const history = {
+        clientId: record._id,
+        from,
+        to: updated.status,
+        reason: lifecycleReason,
+        effectiveAt:
+          lifecycleEffectiveAt ?? recordedAt.toISOString().slice(0, 10),
+        actorId: request.auth.user._id,
+        actorName: request.auth.user.name,
+        recordedAt,
+        shared: false,
+      };
+      const { insertedId } = await db
+        .collection('clientLifecycleHistory')
+        .insertOne(history);
       await log(request, 'status_change', record._id, {
         from,
         to: updated.status,
+        reason: lifecycleReason,
+        effectiveAt: history.effectiveAt,
+        historyId: insertedId,
       });
+    }
     response.json(view(request, updated));
   });
 
@@ -490,5 +1230,152 @@ export function clientRoutes(db) {
     await log(request, 'archive', record._id);
     response.sendStatus(204);
   });
+  router.post(
+    '/clients/:id/restore',
+    permit('restore'),
+    async (request, response) => {
+      const record = await one(request, 'restore', true);
+      const { nameKey, emailKeys } = clientKeys(record);
+      await protectConflict(request, () =>
+        assertUniqueClient(clients, { nameKey, emailKeys }, record._id),
+      );
+      const now = new Date();
+      const query = await filter(request, 'restore', {
+        _id: record._id,
+        archivedAt: { $ne: null },
+      });
+      const restored = await clients.findOneAndUpdate(
+        query,
+        {
+          $set: {
+            archivedAt: null,
+            restoredAt: now,
+            restoredBy: request.auth.user._id,
+            updatedAt: now,
+            shared: false,
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!restored) await one(request, 'restore', true);
+      await log(request, 'restore', record._id, {
+        previousStatus: clientStatus(record.status),
+      });
+      response.json(view(request, restored));
+    },
+  );
+  router.get(
+    '/clients/:id/lifecycle-preview',
+    permit('lifecycle.view'),
+    async (request, response) => {
+      const { status } = read(lifecyclePreviewInput, request.query);
+      const client = await one(request, 'lifecycle.view');
+      const clientId = client._id;
+      const projects = db.collection('projects');
+      const projectIds = await projects.distinct('_id', {
+        clientId,
+        ...active,
+      });
+      const today = new Date().toISOString().slice(0, 10);
+      const [
+        services,
+        activeProjects,
+        openTasks,
+        pendingApprovals,
+        openRequests,
+        onboardingItems,
+        futureCalendarItems,
+        validAssets,
+      ] = await Promise.all([
+        db.collection('services').countDocuments({
+          clientId,
+          archivedAt: null,
+          status: { $ne: 'ended' },
+        }),
+        projects.countDocuments({
+          clientId,
+          ...active,
+          status: { $nin: ['completed', 'cancelled'] },
+        }),
+        db.collection('tasks').countDocuments({
+          archivedAt: null,
+          status: { $nin: ['done', 'completed', 'cancelled', 'archived'] },
+          $or: [
+            { clientId },
+            ...(projectIds.length ? [{ projectId: { $in: projectIds } }] : []),
+          ],
+        }),
+        db.collection('approvals').countDocuments({
+          clientId,
+          archivedAt: null,
+          status: { $in: ['pending', 'internal_pending', 'client_pending'] },
+        }),
+        db.collection('requests').countDocuments({
+          clientId,
+          archivedAt: null,
+          status: { $nin: ['resolved', 'closed', 'cancelled'] },
+        }),
+        db.collection('clientOnboardingItems').countDocuments({
+          clientId,
+          archivedAt: null,
+          status: { $nin: ['done', 'skipped'] },
+        }),
+        db.collection('calendar').countDocuments({
+          clientId,
+          archivedAt: null,
+          startsAt: { $gte: new Date() },
+          status: { $ne: 'cancelled' },
+        }),
+        db.collection('clientAssets').countDocuments({
+          clientId,
+          archivedAt: null,
+          $or: [{ expiresAt: null }, { expiresAt: { $gte: today } }],
+        }),
+      ]);
+      response.json({
+        clientId: String(clientId),
+        currentStatus: client.status,
+        proposedStatus: status,
+        changesStatus: client.status !== status,
+        linkedRecords: {
+          services,
+          activeProjects,
+          openTasks,
+          pendingApprovals,
+          openRequests,
+          onboardingItems,
+          futureCalendarItems,
+          validAssets,
+        },
+        automaticLinkedRecordChanges: false,
+      });
+    },
+  );
+  router.get(
+    '/clients/:id/lifecycle-history',
+    permit('lifecycle.view'),
+    async (request, response) => {
+      const client = await one(request, 'lifecycle.view');
+      const rows = await db
+        .collection('clientLifecycleHistory')
+        .find({ clientId: client._id })
+        .sort({ recordedAt: -1, _id: -1 })
+        .limit(100)
+        .toArray();
+      response.json(
+        rows.map((row) => ({
+          id: String(row._id),
+          clientId: String(row.clientId),
+          from: row.from,
+          to: row.to,
+          reason: row.reason,
+          effectiveAt: row.effectiveAt,
+          actorName: row.actorName,
+          recordedAt: row.recordedAt,
+          shared: false,
+        })),
+      );
+    },
+  );
   return router;
 }

@@ -12,6 +12,7 @@ import { recurrenceFields } from './recurrence.js';
 import { servicePeriod } from '../services/scheduling.js';
 import { appendWorkVersion } from './work-tracker.js';
 import { auditSavedWithConflicts } from './calendar-conflicts.js';
+import { defaultWorkCategories } from './settings.js';
 import { definitions, requiredText, schemas } from './schemas.js';
 import {
   active,
@@ -312,6 +313,18 @@ async function validateRecord(
   if (collection === 'work') {
     if (record.performedAt.getTime() > Date.now())
       invalid('The performed time must describe completed work.');
+    const workSettings = await db
+      .collection('workspaceSettings')
+      .findOne({ _id: 'workTracker' });
+    const category = (workSettings?.categories ?? defaultWorkCategories).find(
+      (item) => item.key === record.category,
+    );
+    if (!category) invalid('Choose a configured delivery category.');
+    if (
+      record.subCategory &&
+      !category.subcategories.includes(record.subCategory)
+    )
+      invalid('Choose a subcategory configured for this delivery category.');
     const service = await db
       .collection('services')
       .findOne({ _id: record.serviceId, ...scope, ...active });
@@ -560,6 +573,66 @@ const notificationCollections = new Set([
   'calendar',
 ]);
 const sharingInput = z.strictObject({ shared: z.boolean() });
+const listInput = scopeFilters.extend({
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  search: z.string().trim().max(120).default(''),
+  status: z
+    .enum([
+      'todo',
+      'in_progress',
+      'blocked',
+      'done',
+      'draft',
+      'delivered',
+      'void',
+    ])
+    .optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  assigneeId: objectId.optional(),
+  overdue: z.enum(['true', 'false']).optional(),
+  serviceId: objectId.optional(),
+});
+
+function escapedRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function pagedQuery(query, filters, collection) {
+  const now = new Date();
+  if (filters.search)
+    query.$and = [
+      ...(query.$and ?? []),
+      {
+        $or: [
+          { name: { $regex: escapedRegex(filters.search), $options: 'i' } },
+          {
+            description: {
+              $regex: escapedRegex(filters.search),
+              $options: 'i',
+            },
+          },
+        ],
+      },
+    ];
+  if (filters.status && filters.overdue !== 'true')
+    query.status = filters.status;
+  if (collection === 'tasks') {
+    if (filters.priority) query.priority = filters.priority;
+    if (filters.assigneeId) query.assigneeId = filters.assigneeId;
+    if (filters.overdue === 'true') {
+      query.dueAt = { $lt: now };
+      query.$and = [
+        ...(query.$and ?? []),
+        { status: { $ne: 'done' } },
+        ...(filters.status ? [{ status: filters.status }] : []),
+      ];
+    }
+  }
+  if (collection === 'work' && filters.serviceId)
+    query.serviceId = filters.serviceId;
+  return query;
+}
 
 async function announce(db, request, collection, module, record, action) {
   if (!notificationCollections.has(collection)) return;
@@ -602,7 +675,8 @@ export function recordRoutes(db) {
     '/work/schedule-slots',
     requirePermission(db, 'work', 'view'),
     async (request, response) => {
-      const filters = read(scopeFilters, request.query);
+      const paginated = Object.hasOwn(request.query, 'page');
+      const filters = read(listInput, request.query);
       if (filters.projectId) {
         const project = await db.collection('projects').findOne(
           {
@@ -621,16 +695,32 @@ export function recordRoutes(db) {
         await assertScope(db, request, 'work', 'view', filters);
       }
       const query = await recordQuery(db, request.auth, 'work', 'view', {
-        ...filters,
+        ...(filters.clientId && { clientId: filters.clientId }),
+        ...(filters.projectId && { projectId: filters.projectId }),
         status: 'pending',
       });
-      const records = await db
-        .collection('serviceScheduleSlots')
-        .find(query)
-        .sort({ dueAt: 1, _id: 1 })
-        .limit(250)
-        .toArray();
-      response.json(cleanRecords(records));
+      const slots = db.collection('serviceScheduleSlots');
+      if (paginated) {
+        const total = await slots.countDocuments(query);
+        const records = await slots
+          .find(query)
+          .sort({ dueAt: 1, _id: 1 })
+          .skip((filters.page - 1) * filters.pageSize)
+          .limit(filters.pageSize)
+          .toArray();
+        response.json({
+          items: cleanRecords(records),
+          page: filters.page,
+          pageSize: filters.pageSize,
+          total,
+        });
+        return;
+      }
+      response.json(
+        cleanRecords(
+          await slots.find(query).sort({ dueAt: 1, _id: 1 }).toArray(),
+        ),
+      );
     },
   );
   router.post(
@@ -861,16 +951,107 @@ export function recordRoutes(db) {
       });
     const path = '/' + collection;
     router.get(path, permit('view'), async (request, response) => {
-      const filters = read(scopeFilters, request.query);
-      response.json(
-        (
-          await records
-            .find(await recordQuery(db, request.auth, module, 'view', filters))
-            .sort({ updatedAt: -1, _id: -1 })
-            .limit(250)
-            .toArray()
-        ).map((record) => presentRecord(collection, record)),
-      );
+      const paginated =
+        ['tasks', 'work'].includes(collection) &&
+        Object.hasOwn(request.query, 'page');
+      const filters = read(paginated ? listInput : scopeFilters, request.query);
+      const baseQuery = await recordQuery(db, request.auth, module, 'view', {
+        ...(filters.clientId && { clientId: filters.clientId }),
+        ...(filters.projectId && { projectId: filters.projectId }),
+      });
+      let query = { ...baseQuery };
+      if (paginated) query = pagedQuery(query, filters, collection);
+      if (paginated) {
+        const total = await records.countDocuments(query);
+        const summaryQuery = pagedQuery(
+          { ...baseQuery },
+          { ...filters, status: undefined, overdue: undefined },
+          collection,
+        );
+        const summaryRows = await records
+          .aggregate([
+            { $match: summaryQuery },
+            {
+              $group: {
+                _id: '$status',
+                count: { $sum: 1 },
+              },
+            },
+          ])
+          .toArray();
+        const summaryByStatus = Object.fromEntries(
+          summaryRows.map(({ _id, count }) => [_id ?? 'unknown', count]),
+        );
+        const summary =
+          collection === 'tasks'
+            ? {
+                total: summaryRows.reduce((sum, row) => sum + row.count, 0),
+                open:
+                  (summaryByStatus.todo ?? 0) +
+                  (summaryByStatus.in_progress ?? 0) +
+                  (summaryByStatus.blocked ?? 0),
+                todo: summaryByStatus.todo ?? 0,
+                inProgress: summaryByStatus.in_progress ?? 0,
+                blocked: summaryByStatus.blocked ?? 0,
+                done: summaryByStatus.done ?? 0,
+                overdue: await records.countDocuments({
+                  ...summaryQuery,
+                  status: { $ne: 'done' },
+                  dueAt: { $lt: new Date() },
+                }),
+              }
+            : {
+                total: summaryRows.reduce((sum, row) => sum + row.count, 0),
+                draft: summaryByStatus.draft ?? 0,
+                delivered: summaryByStatus.delivered ?? 0,
+                void: summaryByStatus.void ?? 0,
+              };
+        const items = await records
+          .find(query)
+          .sort({ updatedAt: -1, _id: -1 })
+          .skip((filters.page - 1) * filters.pageSize)
+          .limit(filters.pageSize)
+          .toArray();
+        const filterOptions = {};
+        if (collection === 'tasks') {
+          const assigneeIds = await records.distinct('assigneeId', baseQuery);
+          filterOptions.assignees = await db
+            .collection('users')
+            .find(
+              { _id: { $in: assigneeIds.filter(Boolean) } },
+              { projection: { name: 1 } },
+            )
+            .sort({ name: 1 })
+            .map((person) => ({ id: String(person._id), name: person.name }))
+            .toArray();
+        }
+        if (collection === 'work') {
+          const serviceIds = await records.distinct('serviceId', baseQuery);
+          filterOptions.services = await db
+            .collection('services')
+            .find(
+              { _id: { $in: serviceIds.filter(Boolean) }, ...active },
+              { projection: { name: 1 } },
+            )
+            .sort({ name: 1 })
+            .map((service) => ({ id: String(service._id), name: service.name }))
+            .toArray();
+        }
+        response.json({
+          items: items.map((record) => presentRecord(collection, record)),
+          page: filters.page,
+          pageSize: filters.pageSize,
+          total,
+          summary,
+          ...filterOptions,
+        });
+        return;
+      }
+      const cursor = records.find(query).sort({ updatedAt: -1, _id: -1 });
+      const rows = ['tasks', 'work'].includes(collection)
+        ? await cursor.toArray()
+        : await cursor.limit(250).toArray();
+      response.json(rows.map((record) => presentRecord(collection, record)));
     });
     router.get(path + '/:id', permit('view'), async (request, response) => {
       const record = await one(request, 'view');

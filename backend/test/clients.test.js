@@ -5,6 +5,11 @@ import request from 'supertest';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { initializeDatabase } from '../src/db/database.js';
+import {
+  deliverClientGoalSnapshot,
+  enqueueClientGoalSnapshots,
+} from '../src/features/clients/success.js';
+import { enqueueClientContractReminders } from '../src/features/clients/contracts.js';
 import { hashPassword } from '../src/security/passwords.js';
 
 const clientOrigin = 'http://localhost:5180';
@@ -26,6 +31,16 @@ let notesReader;
 let editorId;
 let viewerId;
 let notesReaderId;
+let offboardingEditor;
+let offboardingEditorId;
+let goalsEditor;
+let goalsEditorId;
+let goalsViewer;
+let goalsViewerId;
+let contractEditor;
+let contractEditorId;
+let contractViewer;
+let contractViewerId;
 
 async function create(agent, path, body) {
   return (
@@ -86,6 +101,39 @@ beforeAll(async () => {
     'Notes Reader',
     staffPermission(['view', 'view_internal_notes']),
   );
+  [offboardingEditor, offboardingEditorId] = await account(
+    'Offboarding Editor',
+    {
+      clients: ['view', 'offboarding.view', 'offboarding.edit'],
+      services: ['view'],
+      projects: ['view'],
+      tasks: ['view'],
+      documents: ['view'],
+      approvals: ['view'],
+      requests: ['view'],
+    },
+  );
+  [goalsEditor, goalsEditorId] = await account('Goals Editor', {
+    clients: ['view', 'goals.view', 'goals.edit'],
+    services: ['view'],
+    projects: ['view'],
+    workTracker: ['view'],
+  });
+  [goalsViewer, goalsViewerId] = await account('Goals Viewer', {
+    clients: ['view', 'goals.view'],
+    services: ['view'],
+    projects: ['view'],
+  });
+  [contractEditor, contractEditorId] = await account('Contract Editor', {
+    clients: ['view', 'contracts.view', 'contracts.edit'],
+    services: ['view'],
+    projects: ['view'],
+    tasks: ['view'],
+    documents: ['view'],
+  });
+  [contractViewer, contractViewerId] = await account('Contract Viewer', {
+    clients: ['view', 'contracts.view'],
+  });
 }, 120_000);
 
 afterAll(async () => {
@@ -177,6 +225,343 @@ it('paginates and searches before returning only assigned clients to staff', asy
       outcome: 'denied',
     }),
   ).toBeTruthy();
+});
+
+it('keeps client creation drafts private to their creator and protects notes', async () => {
+  const draft = await write(editor.post('/api/clients/drafts'))
+    .send({
+      data: {
+        name: 'Private draft',
+        contacts: [{ name: 'Contact' }],
+      },
+      setup: {
+        serviceTemplateIds: [],
+        onboardingTemplateId: null,
+        projectTemplateId: null,
+        projectName: '',
+        projectStartDate: null,
+      },
+    })
+    .expect(201);
+  expect(draft.body.id).toBeTruthy();
+  const editorDrafts = (await editor.get('/api/clients/drafts').expect(200))
+    .body;
+  expect(editorDrafts).toHaveLength(1);
+  expect(editorDrafts[0].setup.projectName).toBe('');
+  expect(
+    (await admin.get('/api/clients/drafts').expect(200)).body,
+  ).toHaveLength(0);
+  await write(editor.post('/api/clients/drafts'))
+    .send({ data: { name: 'Private notes draft', internalNotes: 'private' } })
+    .expect(403);
+  await write(editor.post('/api/clients/drafts'))
+    .send({
+      data: {
+        name: 'Contact notes draft',
+        contacts: [{ name: 'Contact', notes: 'private' }],
+      },
+    })
+    .expect(403);
+  await write(editor.delete('/api/clients/drafts/' + draft.body.id)).expect(
+    204,
+  );
+  await write(editor.delete('/api/clients/drafts/' + draft.body.id)).expect(
+    404,
+  );
+});
+
+it('aggregates client overview metrics within scope and omits unpermitted modules', async () => {
+  const assigned = await create(admin, 'clients', {
+    name: 'Overview assigned',
+  });
+  const hidden = await create(admin, 'clients', { name: 'Overview hidden' });
+  await assign(viewerId, assigned.id);
+  const result = await viewer
+    .get(clientPath(assigned.id) + '/overview')
+    .expect(200);
+  expect(result.body.metrics).toMatchObject({ services: 0, projects: 0 });
+  expect(result.body.metrics).not.toHaveProperty('tasks');
+  expect(result.body.metrics).not.toHaveProperty('approvals');
+  await viewer.get(clientPath(hidden.id) + '/overview').expect(403);
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(viewerId),
+      recordId: new ObjectId(hidden.id),
+      action: 'view',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+});
+
+it('logs communications only with permission and exposes details through shared activity scope', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Communication client',
+    contacts: [{ name: 'Taylor Contact', email: 'taylor@example.test' }],
+  });
+  const hidden = await create(admin, 'clients', {
+    name: 'Hidden communication client',
+  });
+  await assign(viewerId, client.id);
+  await write(viewer.post(clientPath(client.id) + '/communications'))
+    .send({
+      channel: 'email',
+      direction: 'outbound',
+      summary: 'Sent the project update.',
+    })
+    .expect(403);
+  await db
+    .collection('roles')
+    .updateOne(
+      { nameKey: 'Viewer' },
+      { $addToSet: { 'permissions.clients': 'communications.log' } },
+    );
+  await viewer
+    .post(clientPath(hidden.id) + '/communications')
+    .set('Origin', clientOrigin)
+    .set('X-Portal-Request', '1')
+    .send({
+      channel: 'call',
+      direction: 'inbound',
+      summary: 'Out of scope contact.',
+    })
+    .expect(403);
+  const saved = await write(
+    viewer.post(clientPath(client.id) + '/communications'),
+  )
+    .send({
+      channel: 'email',
+      direction: 'outbound',
+      contactName: 'Taylor Contact',
+      summary: 'Sent the project update.',
+      followUpAt: '2026-12-10',
+    })
+    .expect(201);
+  expect(saved.body.shared).toBe(false);
+  expect(saved.body.visibility).toBe('internal');
+  const staffActivity = await viewer
+    .get(clientPath(client.id) + '/activity')
+    .expect(200);
+  expect(
+    staffActivity.body.items.some(
+      (item) => item.action === 'communication_log',
+    ),
+  ).toBe(false);
+  const adminActivity = await admin
+    .get(clientPath(client.id) + '/activity')
+    .expect(200);
+  const item = adminActivity.body.items.find(
+    (entry) => entry.action === 'communication_log',
+  );
+  expect(item.communication.summary).toBe('Sent the project update.');
+  expect(item.communication.followUpAt).toBe('2026-12-10');
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(viewerId),
+      recordId: new ObjectId(hidden.id),
+      action: 'view',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+});
+
+it('returns scoped portfolio totals and creates an immutable-format client reference', async () => {
+  const beforeAdmin = (await admin.get('/api/clients/portfolio').expect(200))
+    .body;
+  const beforeViewer = (await viewer.get('/api/clients/portfolio').expect(200))
+    .body;
+  const activeClient = await create(admin, 'clients', {
+    name: 'Portfolio active',
+    status: 'active',
+  });
+  const pausedClient = await create(admin, 'clients', {
+    name: 'Portfolio paused',
+    status: 'paused',
+  });
+  expect(activeClient.clientRef).toMatch(/^CL-[A-F0-9]{24}$/);
+  expect(pausedClient.clientRef).toMatch(/^CL-[A-F0-9]{24}$/);
+  expect(activeClient.clientRef).not.toBe(pausedClient.clientRef);
+  await assign(viewerId, activeClient.id);
+
+  const afterAdmin = (await admin.get('/api/clients/portfolio').expect(200))
+    .body;
+  const afterViewer = (await viewer.get('/api/clients/portfolio').expect(200))
+    .body;
+  expect(afterAdmin).toMatchObject({
+    total: beforeAdmin.total + 2,
+    active: beforeAdmin.active + 1,
+    paused: beforeAdmin.paused + 1,
+    unassigned: beforeAdmin.unassigned + 2,
+    scope: 'all',
+  });
+  expect(afterViewer).toMatchObject({
+    total: beforeViewer.total + 1,
+    active: beforeViewer.active + 1,
+    scope: 'assigned',
+    atRisk: null,
+    requiringAttention: null,
+  });
+});
+
+it('stores a validated company logo URL and rejects an inverted health score range', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Logo Profile',
+    logoUrl: 'https://assets.example.test/logo.svg',
+  });
+  expect(client.logoUrl).toBe('https://assets.example.test/logo.svg');
+  await write(admin.post('/api/clients'))
+    .send({ name: 'Unsafe logo', logoUrl: 'javascript:alert(1)' })
+    .expect(400);
+  await admin
+    .get('/api/clients/directory?healthMin=80&healthMax=20')
+    .expect(400);
+});
+
+it("keeps service filter options inside the staff member's assigned client scope", async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Service filter assigned',
+  });
+  const hiddenClient = await create(admin, 'clients', {
+    name: 'Service filter hidden',
+  });
+  const service = await create(admin, 'services', {
+    clientId: hiddenClient.id,
+    name: 'Confidential service option',
+    frequency: 'weekly',
+    target: 1,
+  });
+  await assign(viewerId, client.id);
+  await viewer
+    .get('/api/clients/directory')
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.serviceOptions).toEqual([]);
+      expect(body.items.map(({ id }) => id)).toContain(client.id);
+    });
+  await viewer
+    .get('/api/clients/directory')
+    .query({ serviceId: service.id })
+    .expect(200)
+    .expect(({ body }) => expect(body.items).toEqual([]));
+});
+
+it('previews lifecycle impact and records reasoned, permission-checked status history', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Lifecycle preview client',
+  });
+  const outOfScope = await create(admin, 'clients', {
+    name: 'Lifecycle out of scope',
+  });
+  await assign(editorId, client.id);
+  await assign(viewerId, client.id);
+  await db
+    .collection('roles')
+    .updateOne(
+      { nameKey: 'Editor' },
+      { $addToSet: { 'permissions.clients': 'lifecycle.view' } },
+    );
+  await editor
+    .get(clientPath(outOfScope.id) + '/lifecycle-preview?status=paused')
+    .expect(403);
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(editorId),
+      recordId: new ObjectId(outOfScope.id),
+      action: 'lifecycle.view',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+  await admin
+    .get(clientPath(client.id) + '/lifecycle-preview?status=paused')
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body).toMatchObject({
+        currentStatus: 'active',
+        proposedStatus: 'paused',
+        changesStatus: true,
+        automaticLinkedRecordChanges: false,
+      });
+      expect(body.linkedRecords).toHaveProperty('openTasks');
+    });
+  await write(editor.patch(clientPath(client.id)))
+    .send({
+      status: 'paused',
+      lifecycleReason: 'The client requested a temporary pause.',
+    })
+    .expect(403);
+  await write(
+    viewer.get(clientPath(client.id) + '/lifecycle-preview?status=paused'),
+  ).expect(403);
+  await write(admin.patch(clientPath(client.id)))
+    .send({ status: 'paused' })
+    .expect(400);
+  await write(admin.patch(clientPath(client.id)))
+    .send({
+      status: 'paused',
+      lifecycleReason: 'The client requested a temporary pause.',
+      lifecycleEffectiveAt: '2026-12-03',
+    })
+    .expect(200);
+  await admin
+    .get(clientPath(client.id) + '/lifecycle-history')
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body).toHaveLength(1);
+      expect(body[0]).toMatchObject({
+        from: 'active',
+        to: 'paused',
+        reason: 'The client requested a temporary pause.',
+        effectiveAt: '2026-12-03',
+        shared: false,
+      });
+    });
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(editorId),
+      action: 'lifecycle.edit',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+});
+
+it('validates primary contact uniqueness and preserves expanded contact fields', async () => {
+  await write(admin.post('/api/clients'))
+    .send({
+      name: 'Primary Contact Validation',
+      contacts: [
+        { name: 'First', primary: true },
+        { name: 'Second', primary: true },
+      ],
+    })
+    .expect(400);
+  const saved = await create(admin, 'clients', {
+    name: 'Expanded contact profile',
+    clientType: 'enterprise',
+    priority: 'strategic',
+    contacts: [
+      {
+        name: 'Primary contact',
+        primary: true,
+        roles: ['decision_maker', 'approval'],
+        whatsapp: '+1 555 0101',
+      },
+    ],
+  });
+  expect(saved).toMatchObject({
+    clientType: 'enterprise',
+    priority: 'strategic',
+    contacts: [
+      {
+        name: 'Primary contact',
+        primary: true,
+        roles: ['decision_maker', 'approval'],
+        whatsapp: '+1 555 0101',
+      },
+    ],
+  });
 });
 
 it('protects internal notes separately from profile view and edit rights', async () => {
@@ -326,6 +711,110 @@ it('rejects duplicate normalized names and emails, including contact emails and 
     .expect(400);
 });
 
+it('previews duplicate client matches without exposing out-of-scope records', async () => {
+  const existing = await create(admin, 'clients', {
+    name: 'Preview agency',
+    email: 'main@preview.example',
+    contacts: [{ name: 'Decision maker', email: 'contact@preview.example' }],
+  });
+  const visible = await write(admin.post('/api/clients/duplicate-check'))
+    .send({
+      name: '  PREVIEW   AGENCY ',
+      emails: ['contact@preview.example'],
+    })
+    .expect(200);
+  expect(visible.body.matches).toEqual([
+    expect.objectContaining({
+      id: existing.id,
+      matchedBy: ['company name', 'email address'],
+    }),
+  ]);
+  const scoped = await write(editor.post('/api/clients/duplicate-check'))
+    .send({ name: 'Preview agency', emails: ['contact@preview.example'] })
+    .expect(200);
+  expect(scoped.body.matches).toEqual([]);
+  await write(viewer.post('/api/clients/duplicate-check'))
+    .send({ name: 'Preview agency', emails: [] })
+    .expect(403);
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      action: 'create',
+      outcome: 'denied',
+      actorId: new ObjectId(viewerId),
+    }),
+  ).toBeTruthy();
+});
+
+it('protects contact-specific notes and preserves them during edits by limited staff', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Private contact notes',
+    contacts: [
+      {
+        name: 'Private person',
+        email: 'private@example.test',
+        notes: 'Sensitive relationship context',
+      },
+    ],
+  });
+  await assign(editorId, client.id);
+  await write(editor.patch(clientPath(client.id)))
+    .send({
+      contacts: [
+        {
+          name: 'Private person',
+          email: 'private@example.test',
+          phone: '555-0101',
+        },
+      ],
+    })
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.contacts[0].phone).toBe('555-0101');
+      expect(body.contacts[0]).not.toHaveProperty('notes');
+    });
+  await write(editor.patch(clientPath(client.id)))
+    .send({
+      contacts: [
+        {
+          name: 'Private person',
+          email: 'private@example.test',
+          notes: 'Unauthorized edit',
+        },
+      ],
+    })
+    .expect(403);
+  await admin
+    .get(clientPath(client.id))
+    .expect(200)
+    .expect(({ body }) =>
+      expect(body.contacts[0].notes).toBe('Sensitive relationship context'),
+    );
+});
+
+it('does not transfer a private contact note to a replacement contact', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Contact replacement privacy',
+    contacts: [
+      {
+        name: 'Original contact',
+        email: 'original@example.test',
+        notes: 'Private note for original person',
+      },
+    ],
+  });
+  await assign(editorId, client.id);
+  await write(editor.patch(clientPath(client.id)))
+    .send({
+      contacts: [{ name: 'Replacement contact', email: 'new@example.test' }],
+    })
+    .expect(200);
+  await admin
+    .get(clientPath(client.id))
+    .expect(200)
+    .expect(({ body }) => expect(body.contacts[0].notes).toBe(''));
+});
+
 it('soft archives with the delete permission and keeps the scoped archived view', async () => {
   const profile = await create(editor, 'clients', {
     name: 'Archive Lifecycle',
@@ -376,6 +865,49 @@ it('soft archives with the delete permission and keeps the scoped archived view'
     .expect(409);
 });
 
+it('restores an archived client only with restore permission and preserves its prior status', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Restore in scope',
+    status: 'paused',
+  });
+  await assign(viewerId, client.id);
+  await assign(editorId, client.id);
+  await write(admin.delete(clientPath(client.id))).expect(204);
+  await write(viewer.post(clientPath(client.id) + '/restore'))
+    .send({})
+    .expect(403);
+  await db
+    .collection('roles')
+    .updateOne(
+      { nameKey: 'Editor' },
+      { $addToSet: { 'permissions.clients': 'restore' } },
+    );
+  await write(editor.post(clientPath(client.id) + '/restore'))
+    .send({})
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.status).toBe('paused');
+      expect(body.archivedAt).toBeNull();
+      expect(body.shared).toBe(false);
+    });
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(viewerId),
+      action: 'restore',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      recordId: new ObjectId(client.id),
+      action: 'restore',
+      outcome: 'success',
+    }),
+  ).toBeTruthy();
+});
+
 it('shows scoped client, service, project, and assignment events using the shared audit log', async () => {
   const client = await create(admin, 'clients', { name: 'Activity Client' });
   const other = await create(admin, 'clients', { name: 'Activity Elsewhere' });
@@ -384,8 +916,11 @@ it('shows scoped client, service, project, and assignment events using the share
   await write(editor.patch(clientPath(client.id)))
     .send({ industry: 'Design' })
     .expect(200);
-  await write(editor.patch(clientPath(client.id)))
-    .send({ status: 'paused' })
+  await write(admin.patch(clientPath(client.id)))
+    .send({
+      status: 'paused',
+      lifecycleReason: 'Client requested a temporary service pause.',
+    })
     .expect(200);
   const available = await editor
     .get(clientPath(client.id) + '/team')
@@ -523,4 +1058,472 @@ it('shows scoped client, service, project, and assignment events using the share
     recordId: new ObjectId(assignment),
   });
   expect(log?.module).toBe('team');
+});
+
+it('scopes client offboarding and requires a recorded override for incomplete mandatory items', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Offboarding Account',
+  });
+  const outside = await create(admin, 'clients', {
+    name: 'Offboarding Outside Scope',
+  });
+  await assign(offboardingEditorId, client.id);
+
+  await viewer.get(clientPath(client.id) + '/offboarding').expect(403);
+  await offboardingEditor
+    .get(clientPath(outside.id) + '/offboarding')
+    .expect(403);
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(offboardingEditorId),
+      recordId: new ObjectId(outside.id),
+      action: 'offboarding.view',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+
+  const template = await create(admin, 'client-offboarding/templates', {
+    name: 'Standard exit',
+    items: [
+      {
+        title: 'Verify final deliverables',
+        category: 'final_deliverable',
+        mandatory: true,
+      },
+      {
+        title: 'Confirm access handover',
+        category: 'access_revocation',
+        mandatory: false,
+      },
+    ],
+  });
+  const workflow = await create(
+    offboardingEditor,
+    'clients/' + client.id + '/offboarding',
+    {
+      templateId: template.id,
+      reason: 'The engagement has concluded.',
+      effectiveDate: '2026-12-31',
+      ownerId: null,
+      contractTerminationReference: 'TERM-204',
+    },
+  );
+  expect(workflow.items).toHaveLength(2);
+  await write(admin.patch('/api/client-offboarding/templates/' + template.id))
+    .send({
+      name: 'Standard exit revised',
+      items: [{ title: 'Future-only checklist item', category: 'other' }],
+    })
+    .expect(200);
+  expect(
+    (
+      await db
+        .collection('clientOffboardings')
+        .findOne({ _id: new ObjectId(workflow.id) })
+    ).items[0].title,
+  ).toBe('Verify final deliverables');
+  const linkedTaskId = new ObjectId();
+  const outOfScopeTaskId = new ObjectId();
+  await db.collection('tasks').insertOne({
+    _id: linkedTaskId,
+    clientId: new ObjectId(client.id),
+    title: 'Final task',
+    status: 'open',
+    archivedAt: null,
+  });
+  await db.collection('tasks').insertOne({
+    _id: outOfScopeTaskId,
+    clientId: new ObjectId(outside.id),
+    title: 'Hidden task',
+    status: 'open',
+    archivedAt: null,
+  });
+  await write(
+    offboardingEditor.post(clientPath(client.id) + '/offboarding/links'),
+  )
+    .send({ type: 'task', id: outOfScopeTaskId.toHexString() })
+    .expect(403);
+  await write(
+    offboardingEditor.post(clientPath(client.id) + '/offboarding/links'),
+  )
+    .send({ type: 'task', id: linkedTaskId.toHexString() })
+    .expect(201);
+  await write(
+    offboardingEditor.delete(
+      clientPath(client.id) +
+        '/offboarding/links/task/' +
+        linkedTaskId.toHexString(),
+    ),
+  ).expect(204);
+  await write(viewer.post('/api/client-offboarding/templates'))
+    .send({
+      name: 'Denied template',
+      items: [{ title: 'Item', category: 'other' }],
+    })
+    .expect(403);
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(viewerId),
+      action: 'offboarding.edit',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+  await offboardingEditor
+    .post(clientPath(client.id) + '/offboarding')
+    .set('Origin', clientOrigin)
+    .set('X-Portal-Request', '1')
+    .send({
+      reason: 'Duplicate workflow.',
+      effectiveDate: '2026-12-31',
+    })
+    .expect(409);
+  await write(
+    offboardingEditor.post(clientPath(client.id) + '/offboarding/complete'),
+  )
+    .send({})
+    .expect(409)
+    .expect(({ body }) => expect(body.code).toBe('MANDATORY_ITEMS_OPEN'));
+
+  await write(
+    offboardingEditor.post(clientPath(client.id) + '/offboarding/complete'),
+  )
+    .send({ overrideReason: 'The client has approved the exception.' })
+    .expect(403);
+  await write(admin.post(clientPath(client.id) + '/offboarding/complete'))
+    .send({ overrideReason: 'The client has approved the exception.' })
+    .expect(200)
+    .expect(({ body }) => expect(body.status).toBe('completed'));
+  expect(
+    (await db.collection('clients').findOne({ _id: new ObjectId(client.id) }))
+      .status,
+  ).toBe('ended');
+
+  await write(admin.post(clientPath(client.id) + '/offboarding/reopen'))
+    .send({ reason: 'A final correction is required.' })
+    .expect(200);
+  expect(
+    (
+      await db
+        .collection('clientOffboardings')
+        .findOne({ clientId: new ObjectId(client.id) })
+    ).history.map(({ action }) => action),
+  ).toContain('reopened');
+  expect(
+    await db.collection('auditLogs').countDocuments({
+      module: 'clients',
+      clientId: new ObjectId(client.id),
+      action: {
+        $in: [
+          'offboarding_started',
+          'offboarding_completed',
+          'offboarding_reopened',
+        ],
+      },
+      outcome: 'success',
+    }),
+  ).toBe(3);
+  const activity = await offboardingEditor
+    .get(clientPath(client.id) + '/activity')
+    .expect(200);
+  expect(activity.body.items.map(({ action }) => action)).toEqual(
+    expect.arrayContaining([
+      'offboarding_started',
+      'offboarding_completed',
+      'offboarding_reopened',
+    ]),
+  );
+  await write(admin.post(clientPath(client.id) + '/offboarding/cancel'))
+    .send({ reason: 'The exit plan was superseded.' })
+    .expect(204);
+  await offboardingEditor
+    .get(clientPath(client.id) + '/offboarding')
+    .expect(200)
+    .expect(({ body }) => expect(body.current).toBeNull());
+});
+
+it('scopes client goals and calculates audited manual and Work Tracker progress', async () => {
+  const client = await create(admin, 'clients', {
+    name: 'Goal Metrics Client',
+  });
+  const outOfScope = await create(admin, 'clients', {
+    name: 'Goal Metrics Hidden',
+  });
+  await assign(goalsEditorId, client.id);
+  await goalsViewer.get(clientPath(outOfScope.id) + '/goals').expect(403);
+  await viewer.get(clientPath(client.id) + '/goals').expect(403);
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(goalsViewerId),
+      recordId: new ObjectId(outOfScope.id),
+      action: 'goals.view',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+
+  const manual = await write(goalsEditor.post(clientPath(client.id) + '/goals'))
+    .send({
+      name: 'Organic traffic',
+      category: 'Acquisition',
+      measurementUnit: 'sessions',
+      baselineValue: 100,
+      targetValue: 200,
+      currentValue: 150,
+      direction: 'increase',
+      startDate: '2026-01-01',
+      targetDate: '2027-01-01',
+      dataSource: 'manual',
+      updateFrequency: 'monthly',
+    })
+    .expect(201);
+  expect(manual.body.progress).toBe(50);
+  expect(manual.body.dataSourceLabel).toBe('Manual entry');
+  await write(goalsEditor.post(clientPath(client.id) + '/goals'))
+    .send({
+      name: 'Page load time',
+      measurementUnit: 'seconds',
+      baselineValue: 100,
+      targetValue: 50,
+      currentValue: 75,
+      direction: 'decrease',
+      startDate: '2026-01-01',
+      targetDate: '2027-01-01',
+    })
+    .expect(201)
+    .expect(({ body }) => expect(body.progress).toBe(50));
+  await write(goalsEditor.post(clientPath(client.id) + '/goals'))
+    .send({
+      name: 'Keep load time under threshold',
+      measurementUnit: 'seconds',
+      baselineValue: 100,
+      targetValue: 50,
+      currentValue: 80,
+      direction: 'threshold',
+      thresholdOperator: 'at_most',
+      startDate: '2026-01-01',
+      targetDate: '2027-01-01',
+    })
+    .expect(201)
+    .expect(({ body }) => expect(body.progress).toBe(40));
+  await write(
+    goalsEditor.patch(clientPath(client.id) + '/goals/' + manual.body.id),
+  )
+    .send({ currentValue: 180, reviewNotes: 'Monthly review complete.' })
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.progress).toBe(80);
+      expect(body.progressHistory).toHaveLength(2);
+    });
+
+  const serviceId = new ObjectId();
+  await db.collection('services').insertOne({
+    _id: serviceId,
+    clientId: new ObjectId(client.id),
+    name: 'SEO',
+    status: 'active',
+    archivedAt: null,
+  });
+  await db.collection('work').insertOne({
+    clientId: new ObjectId(client.id),
+    serviceId,
+    name: 'SEO article',
+    units: 3,
+    performedAt: new Date('2026-05-01T00:00:00Z'),
+    archivedAt: null,
+  });
+  const workGoal = await write(
+    goalsEditor.post(clientPath(client.id) + '/goals'),
+  )
+    .send({
+      name: 'SEO articles delivered',
+      measurementUnit: 'articles',
+      baselineValue: 0,
+      targetValue: 6,
+      direction: 'increase',
+      startDate: '2026-01-01',
+      targetDate: '2027-01-01',
+      dataSource: 'work_tracker',
+      serviceId: serviceId.toHexString(),
+      metricName: 'SEO article',
+      updateFrequency: 'daily',
+    })
+    .expect(201);
+  expect(workGoal.body.currentValue).toBe(3);
+  expect(workGoal.body.progress).toBe(50);
+  expect(workGoal.body.dataSourceLabel).toBe('Work Tracker delivered units');
+  const nextDay = new Date(Date.now() + 86_400_000);
+  const periodKey = nextDay.toISOString().slice(0, 10);
+  expect(await enqueueClientGoalSnapshots(db, nextDay)).toBe(1);
+  expect(await enqueueClientGoalSnapshots(db, nextDay)).toBe(0);
+  const payload = { goalId: workGoal.body.id, periodKey };
+  await deliverClientGoalSnapshot(db, payload, nextDay);
+  await deliverClientGoalSnapshot(db, payload, nextDay);
+  expect(
+    (
+      await db
+        .collection('clientGoals')
+        .findOne({ _id: new ObjectId(workGoal.body.id) })
+    ).progressHistory.filter((entry) => entry.periodKey === periodKey),
+  ).toHaveLength(1);
+
+  const projectId = new ObjectId();
+  await db.collection('projects').insertOne({
+    _id: projectId,
+    clientId: new ObjectId(client.id),
+    name: 'Unassigned project',
+    archivedAt: null,
+  });
+  await write(goalsEditor.post(clientPath(client.id) + '/goals'))
+    .send({
+      name: 'Unauthorized linked project',
+      measurementUnit: 'points',
+      baselineValue: 0,
+      targetValue: 10,
+      direction: 'increase',
+      startDate: '2026-01-01',
+      targetDate: '2027-01-01',
+      projectId: projectId.toHexString(),
+    })
+    .expect(403);
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'projects',
+      actorId: new ObjectId(goalsEditorId),
+      recordId: projectId,
+      action: 'view',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
+  await write(
+    goalsEditor.delete(clientPath(client.id) + '/goals/' + manual.body.id),
+  ).expect(204);
+  expect(
+    await db.collection('clientGoals').findOne({
+      _id: new ObjectId(manual.body.id),
+      archivedAt: { $type: 'date' },
+    }),
+  ).toBeTruthy();
+});
+
+it('scopes contract records, protects internal notes and records immutable amendments and renewal reminders', async () => {
+  const client = await create(admin, 'clients', { name: 'Contract Client' });
+  const outside = await create(admin, 'clients', { name: 'Contract Outside' });
+  await assign(contractEditorId, client.id);
+  await assign(contractViewerId, client.id);
+  await contractViewer.get(clientPath(outside.id) + '/contracts').expect(403);
+  await write(contractEditor.post(clientPath(client.id) + '/contracts'))
+    .send({
+      referenceId: 'AG-100',
+      title: 'Managed services agreement',
+      contractType: 'Service agreement',
+      startDate: '2026-01-01',
+      endDate: '2027-01-01',
+      renewalDate: '2027-01-01',
+      internalNotes: 'Unpermitted private content',
+    })
+    .expect(403);
+  const contract = await create(admin, 'clients/' + client.id + '/contracts', {
+    referenceId: 'AG-100',
+    title: 'Managed services agreement',
+    contractType: 'Service agreement',
+    ownerId: contractEditorId,
+    startDate: '2026-01-01',
+    endDate: '2027-01-01',
+    renewalDate: '2027-01-01',
+    noticePeriodDays: 30,
+    internalNotes: 'Private contract note',
+  });
+  await contractEditor
+    .get(clientPath(client.id) + '/contracts')
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body[0]).not.toHaveProperty('internalNotes');
+      expect(body[0].amendmentHistory[0].values).not.toHaveProperty(
+        'internalNotes',
+      );
+    });
+  await contractViewer.get(clientPath(client.id) + '/contracts').expect(200);
+  await write(
+    contractEditor.patch(clientPath(client.id) + '/contracts/' + contract.id),
+  )
+    .send({
+      renewalStatus: 'in_discussion',
+      changeReason: 'Renewal meeting scheduled.',
+      effectiveDate: '2026-12-01',
+    })
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.version).toBe(2);
+      expect(body.amendmentHistory).toHaveLength(2);
+      expect(body.renewalDate).toBe('2027-01-01');
+    });
+  await write(
+    contractEditor.patch(clientPath(client.id) + '/contracts/' + contract.id),
+  )
+    .send({
+      internalNotes: 'Attempted unauthorized change',
+      changeReason: 'Trying to change private notes.',
+      effectiveDate: '2026-12-02',
+    })
+    .expect(403);
+  await write(
+    contractEditor.patch(clientPath(client.id) + '/contracts/' + contract.id),
+  )
+    .send({
+      endDate: '2025-01-01',
+      changeReason: 'Invalid date test.',
+      effectiveDate: '2026-12-02',
+    })
+    .expect(400);
+  expect(
+    (
+      await db
+        .collection('clientContracts')
+        .findOne({ _id: new ObjectId(contract.id) })
+    ).amendmentHistory[0].values.title,
+  ).toBe('Managed services agreement');
+
+  await write(admin.get('/api/workspace-settings/client-contract-reminders'))
+    .expect(200)
+    .expect(({ body }) =>
+      expect(body.offsetsDays).toEqual([90, 60, 30, 15, 7]),
+    );
+  expect(await enqueueClientContractReminders(db)).toBe(3);
+  expect(await enqueueClientContractReminders(db)).toBe(0);
+  expect(
+    await db.collection('scheduledJobs').countDocuments({
+      type: 'client-contract-renewal',
+      'payload.contractId': contract.id,
+    }),
+  ).toBe(3);
+  await write(
+    admin.post(
+      clientPath(client.id) + '/contracts/' + contract.id + '/terminate',
+    ),
+  )
+    .send({
+      reason: 'Agreement ended by mutual consent.',
+      effectiveDate: '2026-12-31',
+    })
+    .expect(200)
+    .expect(({ body }) => expect(body.agreementStatus).toBe('terminated'));
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      clientId: new ObjectId(client.id),
+      action: 'contract_amend',
+      outcome: 'success',
+    }),
+  ).toBeTruthy();
+  expect(
+    await db.collection('auditLogs').findOne({
+      module: 'clients',
+      actorId: new ObjectId(contractViewerId),
+      recordId: new ObjectId(outside.id),
+      action: 'contracts.view',
+      outcome: 'denied',
+    }),
+  ).toBeTruthy();
 });

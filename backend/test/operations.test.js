@@ -2825,3 +2825,174 @@ it('creates work versions, verifies tampering, voids with a reason and publishes
     }),
   ).toBe(1);
 });
+
+it('paginates task and work feeds on the server beyond the former record cap', async () => {
+  const now = new Date();
+  const scopeFields = {
+    clientId: new ObjectId(scope.clientId),
+    projectId: new ObjectId(scope.projectId),
+    archivedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const taskRows = Array.from({ length: 255 }, (_, index) => ({
+    _id: new ObjectId(),
+    ...scopeFields,
+    name: `pagination-task-${index}`,
+    description: '',
+    status: 'todo',
+    priority: 'normal',
+    dueAt: null,
+  }));
+  const workRows = Array.from({ length: 255 }, (_, index) => ({
+    _id: new ObjectId(),
+    ...scopeFields,
+    name: `pagination-work-${index}`,
+    description: '',
+    status: 'delivered',
+    category: 'seo',
+    serviceId: new ObjectId(),
+    performedAt: now,
+    units: 1,
+    evidenceIds: [],
+    evidenceItems: [],
+    metrics: {},
+    shared: false,
+  }));
+  const slotRows = Array.from({ length: 255 }, (_, index) => ({
+    _id: new ObjectId(),
+    ...scopeFields,
+    name: `pagination-slot-${index}`,
+    scheduleKey: `pagination-slot-key-${index}`,
+    status: 'pending',
+    dueAt: now,
+    periodKey: '2026-12-01',
+  }));
+  await db.collection('tasks').insertMany(taskRows);
+  await db.collection('work').insertMany(workRows);
+  await db.collection('serviceScheduleSlots').insertMany(slotRows);
+  try {
+    for (const [agent, path, count] of [
+      [admin, '/api/tasks', 255],
+      [staff, '/api/tasks', 255],
+      [admin, '/api/work', 255],
+      [staff, '/api/work', 255],
+    ]) {
+      const firstPage = await agent
+        .get(path + '?page=1&pageSize=25&search=pagination-')
+        .expect(200);
+      expect(firstPage.body.total).toBe(count);
+      expect(firstPage.body.items).toHaveLength(25);
+      if (path === '/api/tasks') {
+        expect(firstPage.body.summary.total).toBe(count);
+        expect(firstPage.body.summary.todo).toBe(count);
+      } else {
+        expect(firstPage.body.summary.total).toBe(count);
+        expect(firstPage.body.summary.delivered).toBe(count);
+      }
+      const lastPage = await agent
+        .get(path + '?page=11&pageSize=25&search=pagination-')
+        .expect(200);
+      expect(lastPage.body.items).toHaveLength(5);
+      expect(lastPage.body.page).toBe(11);
+      const legacyArray = await agent.get(path).expect(200);
+      expect(
+        legacyArray.body.filter((record) =>
+          record.name.startsWith('pagination-'),
+        ),
+      ).toHaveLength(count);
+    }
+    const slotPage = await admin
+      .get('/api/work/schedule-slots?page=1&pageSize=25')
+      .expect(200);
+    expect(slotPage.body.total).toBe(
+      await db
+        .collection('serviceScheduleSlots')
+        .countDocuments({ archivedAt: null, status: 'pending' }),
+    );
+    expect(slotPage.body.total).toBeGreaterThan(250);
+    expect(slotPage.body.items).toHaveLength(25);
+    const allSlots = await staff.get('/api/work/schedule-slots').expect(200);
+    expect(
+      allSlots.body.filter((slot) => slot.name.startsWith('pagination-slot-')),
+    ).toHaveLength(255);
+  } finally {
+    await db.collection('tasks').deleteMany({ name: /^pagination-task-/ });
+    await db.collection('work').deleteMany({ name: /^pagination-work-/ });
+    await db
+      .collection('serviceScheduleSlots')
+      .deleteMany({ name: /^pagination-slot-/ });
+  }
+});
+
+it('keeps task discussion and follow actions scoped, private, and auditable', async () => {
+  const clientId = (
+    await write(admin.post('/api/clients'))
+      .send({ name: 'Task collaboration scope', contactName: 'Owner' })
+      .expect(201)
+  ).body.id;
+  const projectId = (
+    await write(admin.post('/api/projects'))
+      .send({ name: 'Task collaboration project', clientId })
+      .expect(201)
+  ).body.id;
+  const task = await create(admin, 'tasks', {
+    clientId,
+    projectId,
+    name: 'Review campaign plan',
+  });
+  await write(admin.post(`/api/tasks/${task.id}/comments`))
+    .send({ body: 'Draft is ready for internal review.' })
+    .expect(201)
+    .then(({ body }) => {
+      expect(body.shared).toBe(false);
+      expect(body.authorName).toBe('administrator');
+    });
+  const comments = await write(
+    admin.get(`/api/tasks/${task.id}/comments`),
+  ).expect(200);
+  expect(comments.body).toHaveLength(1);
+  await write(admin.post(`/api/tasks/${task.id}/follow`))
+    .send({})
+    .expect(200);
+  const followed = await db
+    .collection('tasks')
+    .findOne({ _id: new ObjectId(task.id) });
+  expect(followed.followerIds.map(String)).toContain(adminId);
+  await write(admin.delete(`/api/tasks/${task.id}/follow`)).expect(204);
+  await write(observer.post(`/api/tasks/${task.id}/comments`))
+    .send({ body: 'Out of scope comment' })
+    .expect(403);
+  expect(
+    await db.collection('auditLogs').countDocuments({
+      module: 'tasks',
+      action: 'comment',
+      recordId: new ObjectId(task.id),
+    }),
+  ).toBe(1);
+  const assignedTask = await create(admin, 'tasks', {
+    ...scope,
+    name: 'Permission check task',
+  });
+  const operator = await db
+    .collection('users')
+    .findOne({ _id: new ObjectId(staffId) }, { projection: { roleId: 1 } });
+  try {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: operator.roleId },
+        { $pull: { 'permissions.tasks': 'comment' } },
+      );
+    await write(staff.post(`/api/tasks/${assignedTask.id}/comments`))
+      .send({ body: 'This comment permission is disabled.' })
+      .expect(403);
+  } finally {
+    await db
+      .collection('roles')
+      .updateOne(
+        { _id: operator.roleId },
+        { $addToSet: { 'permissions.tasks': 'comment' } },
+      );
+  }
+});

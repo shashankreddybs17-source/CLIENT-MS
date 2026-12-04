@@ -824,3 +824,45 @@ it('pauses generation for the paused range and keeps template changes opt-in for
     }),
   ).toBe(0);
 });
+
+it('paginates and searches the reusable service plan catalog', async () => {
+  const now = new Date();
+  const entries = Array.from({ length: 55 }, (_, index) => ({
+    _id: new ObjectId(),
+    name: `catalog-pagination-${String(index).padStart(2, '0')}`,
+    description: '',
+    code: null,
+    category: 'General',
+    scope: '',
+    exclusions: '',
+    deliverables: [],
+    playbook: { checklist: [], acceptedEvidenceTypes: [], approval: 'none' },
+    archivedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await db.collection('serviceTemplates').insertMany(entries);
+  try {
+    const first = await admin
+      .get(
+        '/api/service-templates?page=1&pageSize=20&search=catalog-pagination-',
+      )
+      .expect(200);
+    expect(first.body.total).toBe(55);
+    expect(first.body.items).toHaveLength(20);
+    const last = await admin
+      .get(
+        '/api/service-templates?page=3&pageSize=20&search=catalog-pagination-',
+      )
+      .expect(200);
+    expect(last.body.items).toHaveLength(15);
+    const legacy = await admin
+      .get('/api/service-templates?search=catalog-pagination-')
+      .expect(200);
+    expect(legacy.body).toHaveLength(55);
+  } finally {
+    await db
+      .collection('serviceTemplates')
+      .deleteMany({ name: /^catalog-pagination-/ });
+  }
+});

@@ -107,6 +107,26 @@ function TaskWorkSettings({ user }) {
   const resource = useResource(path, revision);
   const action = useAction(() => setRevision((value) => value + 1));
   const editable = can(user, 'settings', 'edit');
+  if (!resource.data)
+    return (
+      <Card className="grid gap-4">
+        <h2>Task workload and delivery pace</h2>
+        <LoadState resource={resource} />
+      </Card>
+    );
+  return (
+    <TaskWorkSettingsForm
+      key={revision}
+      path={path}
+      resource={resource}
+      action={action}
+      editable={editable}
+    />
+  );
+}
+
+function TaskWorkSettingsForm({ path, resource, action, editable }) {
+  const [categories, setCategories] = useState(resource.data.categories);
   function save(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -119,6 +139,7 @@ function TaskWorkSettings({ user }) {
         onTrack: Number(data.get('onTrack')),
         atRisk: Number(data.get('atRisk')),
       },
+      categories,
     };
     void action.run(() => api.put(path, body), 'Task and pace settings saved.');
   }
@@ -172,6 +193,92 @@ function TaskWorkSettings({ user }) {
               />
             </Field>
           </fieldset>
+          <section className="grid gap-3 border-t border-border pt-4">
+            <div>
+              <h3 className="m-0 text-sm font-semibold">Delivery categories</h3>
+              <p className="mb-0 mt-1 text-xs text-text-secondary">
+                Categories are used when logging actual work. Social posts and
+                reels are separate by default; historical categories cannot be
+                removed.
+              </p>
+            </div>
+            <div className="grid gap-2">
+              {categories.map((category, index) => (
+                <div
+                  key={category.key}
+                  className="grid gap-2 rounded-xl border border-border p-3 sm:grid-cols-[minmax(120px,0.7fr)_minmax(180px,1fr)_auto] sm:items-end"
+                >
+                  <Field label="Category name">
+                    <Input
+                      value={category.label}
+                      maxLength={80}
+                      onChange={(event) =>
+                        setCategories((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, label: event.target.value }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                  </Field>
+                  <Field label="Subcategories (comma separated)">
+                    <Input
+                      value={category.subcategories.join(', ')}
+                      maxLength={1200}
+                      onChange={(event) =>
+                        setCategories((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? {
+                                  ...item,
+                                  subcategories: event.target.value
+                                    .split(',')
+                                    .map((value) => value.trim())
+                                    .filter(Boolean),
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    disabled={!editable || categories.length <= 1}
+                    onClick={() =>
+                      setCategories((current) =>
+                        current.filter((_, itemIndex) => itemIndex !== index),
+                      )
+                    }
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ))}
+            </div>
+            {editable && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={action.busy || categories.length >= 30}
+                onClick={() =>
+                  setCategories((current) => [
+                    ...current,
+                    {
+                      key: 'custom_' + Date.now(),
+                      label: 'New category',
+                      subcategories: [],
+                    },
+                  ])
+                }
+              >
+                Add category
+              </Button>
+            )}
+          </section>
           {editable && <Button variant="primary">Save settings</Button>}
         </form>
       )}

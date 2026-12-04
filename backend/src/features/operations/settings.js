@@ -20,24 +20,55 @@ const auditSchema = z.object({
   module: z.string().trim().max(40).optional(),
   before: objectId.optional(),
 });
-const taskWorkSettingsSchema = z.strictObject({
-  workload: z
-    .strictObject({
-      openLimit: z.number().int().min(1).max(1000),
-      overdueLimit: z.number().int().min(0).max(100),
-    })
-    .default({ openLimit: 15, overdueLimit: 3 }),
-  pace: z
-    .strictObject({
-      onTrack: z.number().min(0).max(1),
-      atRisk: z.number().min(0).max(1),
-    })
-    .refine(
-      (value) => value.atRisk < value.onTrack,
-      'At-risk threshold must be below the on-track threshold.',
-    )
-    .default({ onTrack: 0.9, atRisk: 0.7 }),
+export const defaultWorkCategories = [
+  { key: 'seo', label: 'SEO', subcategories: [] },
+  {
+    key: 'gmb',
+    label: 'GMB',
+    subcategories: ['Review', 'Reply', 'Profile update'],
+  },
+  { key: 'ads', label: 'Ads', subcategories: ['Search', 'Display', 'Social'] },
+  { key: 'social', label: 'Social', subcategories: [] },
+  { key: 'social_post', label: 'Social posts', subcategories: ['Post'] },
+  { key: 'social_reel', label: 'Social reels', subcategories: ['Reel'] },
+  { key: 'blog', label: 'Blog', subcategories: ['Article', 'Update'] },
+  { key: 'other', label: 'Other', subcategories: [] },
+];
+const workCategorySchema = z.strictObject({
+  key: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_-]{1,80}$/),
+  label: z.string().trim().min(1).max(80),
+  subcategories: z.array(z.string().trim().min(1).max(80)).max(30),
 });
+const taskWorkSettingsSchema = z
+  .strictObject({
+    workload: z
+      .strictObject({
+        openLimit: z.number().int().min(1).max(1000),
+        overdueLimit: z.number().int().min(0).max(100),
+      })
+      .default({ openLimit: 15, overdueLimit: 3 }),
+    pace: z
+      .strictObject({
+        onTrack: z.number().min(0).max(1),
+        atRisk: z.number().min(0).max(1),
+      })
+      .refine(
+        (value) => value.atRisk < value.onTrack,
+        'At-risk threshold must be below the on-track threshold.',
+      )
+      .default({ onTrack: 0.9, atRisk: 0.7 }),
+    categories: z.array(workCategorySchema).min(1).max(30).optional(),
+  })
+  .refine(
+    (value) =>
+      !value.categories ||
+      new Set(value.categories.map(({ key }) => key)).size ===
+        value.categories.length,
+    'Work category keys must be unique.',
+  );
 
 export function settingsRoutes(db) {
   const router = Router();
@@ -76,9 +107,11 @@ export function settingsRoutes(db) {
         .collection('workspaceSettings')
         .findOne({ _id: 'workTracker' });
       response.json(
-        taskWorkSettingsSchema.parse(
-          record ? { workload: record.workload, pace: record.pace } : {},
-        ),
+        taskWorkSettingsSchema.parse({
+          workload: record?.workload,
+          pace: record?.pace,
+          categories: record?.categories ?? defaultWorkCategories,
+        }),
       );
     },
   );
@@ -87,11 +120,37 @@ export function settingsRoutes(db) {
     permit('edit'),
     async (request, response) => {
       const fields = read(taskWorkSettingsSchema, request.body);
+      const current = await db
+        .collection('workspaceSettings')
+        .findOne({ _id: 'workTracker' });
+      const categories =
+        fields.categories ?? current?.categories ?? defaultWorkCategories;
+      const previousKeys = new Set(
+        (current?.categories ?? defaultWorkCategories).map(({ key }) => key),
+      );
+      const nextKeys = new Set(categories.map(({ key }) => key));
+      const removedKeys = [...previousKeys].filter((key) => !nextKeys.has(key));
+      if (removedKeys.length) {
+        const used = await db.collection('work').distinct('category', {
+          category: { $in: removedKeys },
+        });
+        if (used.length)
+          return response.status(409).json({
+            message:
+              'Categories used by existing delivery records cannot be removed.',
+            code: 'WORK_CATEGORY_IN_USE',
+          });
+      }
+      const savedFields = { ...fields, categories };
       await db
         .collection('workspaceSettings')
-        .updateOne({ _id: 'workTracker' }, { $set: fields }, { upsert: true });
+        .updateOne(
+          { _id: 'workTracker' },
+          { $set: savedFields },
+          { upsert: true },
+        );
       await event(db, request, 'settings', 'edit_task_work_settings', {});
-      response.json(fields);
+      response.json(savedFields);
     },
   );
   router.get(

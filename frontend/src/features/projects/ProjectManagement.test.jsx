@@ -54,6 +54,39 @@ it('applies the client and staff filters in the project directory', async () => 
   expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull();
 });
 
+it('shows calculated project progress without requiring health permission', async () => {
+  api.get.mockImplementation(async (path) => {
+    if (path === '/projects/options')
+      return { data: { clients: [], staff: [] } };
+    return {
+      data: {
+        items: [
+          {
+            id: 'visible-project',
+            name: 'Scoped project',
+            clientName: 'Assigned client',
+            status: 'active',
+            progress: { percent: 65, nextMilestone: { name: 'Review' } },
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+      },
+    };
+  });
+  render(
+    <MemoryRouter initialEntries={['/projects']}>
+      <ProjectDirectory user={{ permissions: { projects: ['view'] } }} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('65%')).toBeInTheDocument();
+  expect(
+    screen.getByRole('columnheader', { name: 'Status' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Health')).toBeNull();
+});
+
 it('shows project tasks and reports, and confirms project completion', async () => {
   const user = userEvent.setup();
   const project = {
@@ -146,7 +179,7 @@ it('shows project tasks and reports, and confirms project completion', async () 
     expect.anything(),
   );
   expect(api.get).toHaveBeenCalledWith(
-    '/tasks?projectId=profile',
+    '/tasks?projectId=profile&page=1&pageSize=25',
     expect.anything(),
   );
   await user.click(screen.getByRole('button', { name: 'Documents' }));

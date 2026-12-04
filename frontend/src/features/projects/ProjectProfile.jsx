@@ -45,6 +45,15 @@ const sections = [
   'snapshots',
   'activity',
 ];
+const projectStatusTone = (status) =>
+  ({
+    planned: 'neutral',
+    active: 'info',
+    on_hold: 'warning',
+    completed: 'success',
+    cancelled: 'danger',
+    archived: 'neutral',
+  })[status] ?? 'neutral';
 
 function Overview({ project, user, archived, refresh, afterArchive, health }) {
   const [editing, setEditing] = useState(false);
@@ -113,7 +122,13 @@ function Overview({ project, user, archived, refresh, afterArchive, health }) {
           </div>
           <div>
             <dt>Status</dt>
-            <dd>{archived ? 'Archived' : humanize(project.status)}</dd>
+            <dd>
+              <Badge
+                tone={projectStatusTone(archived ? 'archived' : project.status)}
+              >
+                {archived ? 'Archived' : humanize(project.status)}
+              </Badge>
+            </dd>
           </div>
           <div>
             <dt>Priority</dt>
@@ -641,7 +656,15 @@ export function ProjectProfile({ user }) {
             </div>
             <div>
               <span className="text-xs text-muted">Status</span>
-              <p>{humanize(project.status)}</p>
+              <p>
+                <Badge
+                  tone={projectStatusTone(
+                    project.archivedAt ? 'archived' : project.status,
+                  )}
+                >
+                  {project.archivedAt ? 'Archived' : humanize(project.status)}
+                </Badge>
+              </p>
             </div>
             <div>
               <span className="text-xs text-muted">Progress</span>

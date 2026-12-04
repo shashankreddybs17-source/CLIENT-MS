@@ -3,6 +3,9 @@ const write = ['view', 'create', 'edit'];
 const records = [...write, 'delete'];
 const clientActions = [
   ...records,
+  'restore',
+  'lifecycle.view',
+  'lifecycle.edit',
   'view_internal_notes',
   'health.view',
   'onboarding.view',
@@ -10,6 +13,15 @@ const clientActions = [
   'assets.view',
   'assets.edit',
   'handover',
+  'communications.view',
+  'communications.log',
+  'offboarding.view',
+  'offboarding.edit',
+  'offboarding.override',
+  'goals.view',
+  'goals.edit',
+  'contracts.view',
+  'contracts.edit',
 ];
 const projectActions = [
   ...records,
@@ -42,7 +54,14 @@ export const permissions = {
   services: serviceActions,
   projects: projectActions,
   team: write,
-  tasks: [...records, 'override_done', 'time.edit', 'time.view_all'],
+  tasks: [
+    ...records,
+    'override_done',
+    'time.edit',
+    'time.view_all',
+    'comment',
+    'follow',
+  ],
   work: workActions,
   workTracker: ['view', 'scorecard.view', 'scorecard.publish'],
   calendar: [...records, 'team.view'],

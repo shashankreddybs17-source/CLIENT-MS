@@ -11,6 +11,8 @@ import { authRoutes } from './features/auth/routes.js';
 import { authenticate } from './features/auth/sessions.js';
 import { clientRoutes } from './features/clients/routes.js';
 import { clientExtensionRoutes } from './features/clients/extensions.js';
+import { clientSuccessRoutes } from './features/clients/success.js';
+import { clientContractRoutes } from './features/clients/contracts.js';
 import { directoryRoutes } from './features/directory/routes.js';
 import { projectRoutes } from './features/projects/routes.js';
 import { projectExtensionRoutes } from './features/projects/extensions.js';
@@ -70,6 +72,8 @@ export function createApp({ db, config = readConfig() } = {}) {
     for (const routes of [
       clientRoutes,
       clientExtensionRoutes,
+      clientSuccessRoutes,
+      clientContractRoutes,
       projectExtensionRoutes,
       projectRoutes,
       directoryRoutes,

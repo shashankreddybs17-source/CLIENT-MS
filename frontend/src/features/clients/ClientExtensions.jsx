@@ -534,6 +534,723 @@ export function ClientOnboarding({ client, user }) {
   );
 }
 
+const offboardingCategories = [
+  'final_deliverable',
+  'task_review',
+  'approval_review',
+  'request_review',
+  'contract_termination',
+  'service_termination',
+  'asset_handover',
+  'access_revocation',
+  'document_handover',
+  'exit_feedback',
+  'signoff',
+  'other',
+];
+
+export function ClientOffboarding({ client, user, onChanged }) {
+  const canView = can(user, 'clients', 'offboarding.view');
+  const canEdit = can(user, 'clients', 'offboarding.edit');
+  const canOverride = can(user, 'clients', 'offboarding.override');
+  const [revision, setRevision] = useState(0);
+  const [templateId, setTemplateId] = useState('');
+  const [editingTemplate, setEditingTemplate] = useState(null);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [reason, setReason] = useState('');
+  const [noticeText, setNoticeText] = useState('');
+  const [templateItems, setTemplateItems] = useState([
+    {
+      title: '',
+      category: 'final_deliverable',
+      mandatory: true,
+      description: '',
+    },
+  ]);
+  const [templateName, setTemplateName] = useState('');
+  const workflow = useResource(
+    canView ? `/clients/${client.id}/offboarding` : null,
+    revision,
+  );
+  const templates = useResource(
+    canView ? '/client-offboarding/templates' : null,
+    revision,
+  );
+  const owners = useResource(
+    canEdit ? `/clients/${client.id}/owners` : null,
+    revision,
+  );
+  const action = useAction(() => setRevision((value) => value + 1));
+  if (!canView)
+    return <EmptyState>Your role cannot view client offboarding.</EmptyState>;
+
+  const current = workflow.data?.current;
+  const showAction = (fn, message, success) =>
+    void action.run(fn, message, success);
+
+  return (
+    <div className="grid gap-4">
+      <Card className="grid gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2>Offboarding</h2>
+            <p>
+              Track relationship closure, linked work and required handover.
+              Checklist confirmation does not revoke access to external systems.
+            </p>
+          </div>
+          {current && (
+            <Badge
+              tone={
+                current.status === 'in_progress'
+                  ? 'warning'
+                  : current.status === 'completed'
+                    ? 'success'
+                    : 'neutral'
+              }
+            >
+              {humanize(current.status)}
+            </Badge>
+          )}
+        </div>
+        <Notice error={workflow.error || templates.error} />
+        <ActionNotice action={action} />
+        {!current && canEdit && (
+          <form
+            className="grid gap-3 rounded-xl border border-border bg-surface-subtle p-4 md:grid-cols-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              showAction(
+                () =>
+                  api.post(`/clients/${client.id}/offboarding`, {
+                    templateId: templateId || null,
+                    reason,
+                    effectiveDate: form.get('effectiveDate'),
+                    ownerId: form.get('ownerId') || null,
+                    contractTerminationReference: form.get('contractReference'),
+                  }),
+                'Offboarding started.',
+              );
+            }}
+          >
+            <Field label="Initiation reason">
+              <Textarea
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                required
+                maxLength={2000}
+              />
+            </Field>
+            <div className="grid gap-3">
+              <Field label="Effective termination date">
+                <Input name="effectiveDate" type="date" required />
+              </Field>
+              <Field label="Responsible owner">
+                <Select name="ownerId" defaultValue="">
+                  <option value="">Unassigned</option>
+                  {owners.data?.candidates?.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Contract termination reference">
+                <Input name="contractReference" maxLength={500} />
+              </Field>
+            </div>
+            <Field label="Offboarding template">
+              <Select
+                value={templateId}
+                onChange={(event) => setTemplateId(event.target.value)}
+              >
+                <option value="">No template</option>
+                {templates.data?.map((template) => (
+                  <option key={template.id} value={template.id}>
+                    {template.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="flex items-end gap-2">
+              <Button
+                disabled={action.busy || !reason.trim()}
+                loading={action.busy}
+              >
+                Start offboarding
+              </Button>
+              {canEdit && (
+                <Button
+                  variant="secondary"
+                  type="button"
+                  onClick={() => {
+                    setTemplateName('');
+                    setTemplateItems([
+                      {
+                        title: '',
+                        category: 'final_deliverable',
+                        mandatory: true,
+                        description: '',
+                      },
+                    ]);
+                    setEditingTemplate({ items: [] });
+                  }}
+                >
+                  New template
+                </Button>
+              )}
+            </div>
+          </form>
+        )}
+        {current && (
+          <>
+            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <dt className="text-muted">Reason</dt>
+                <dd>{current.reason}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">Effective date</dt>
+                <dd>{current.effectiveDate}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">Owner</dt>
+                <dd>
+                  {owners.data?.candidates?.find(
+                    (row) => row.id === current.ownerId,
+                  )?.name ?? 'Unassigned'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">Contract reference</dt>
+                <dd>{current.contractTerminationReference || '—'}</dd>
+              </div>
+            </dl>
+            {current.relatedRecords?.length > 0 && (
+              <section>
+                <h3>Linked records</h3>
+                <ul>
+                  {current.relatedRecords.map((row) => (
+                    <li key={`${row.type}-${row.id}`}>
+                      {humanize(row.type)} · {row.name || row.id}{' '}
+                      {canEdit && current.status === 'in_progress' && (
+                        <Button
+                          variant="quiet"
+                          type="button"
+                          onClick={() =>
+                            showAction(
+                              () =>
+                                api.delete(
+                                  `/clients/${client.id}/offboarding/links/${row.type}/${row.id}`,
+                                ),
+                              'Linked record removed.',
+                            )
+                          }
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            <section className="grid gap-3">
+              <h3>Outstanding items to review</h3>
+              {[
+                ['tasks', 'Tasks', workflow.data?.review?.tasks ?? [], 'task'],
+                [
+                  'approvals',
+                  'Approvals',
+                  workflow.data?.review?.approvals ?? [],
+                  null,
+                ],
+                [
+                  'requests',
+                  'Requests',
+                  workflow.data?.review?.requests ?? [],
+                  null,
+                ],
+                [
+                  'services',
+                  'Service assignments',
+                  workflow.data?.review?.services ?? [],
+                  'service',
+                ],
+                [
+                  'documents',
+                  'Documents',
+                  workflow.data?.review?.documents ?? [],
+                  'document',
+                ],
+              ].map(([key, label, records, linkType]) => (
+                <div key={key} className="rounded-lg border border-border p-3">
+                  <strong>
+                    {label} ({records.length})
+                  </strong>
+                  {records.length ? (
+                    <ul className="mb-0 mt-2 grid gap-1">
+                      {records.map((record) => (
+                        <li
+                          key={record.id}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span>
+                            {record.title || record.name} ·{' '}
+                            {humanize(
+                              record.status ||
+                                record.stage ||
+                                record.category ||
+                                '',
+                            )}
+                          </span>
+                          {linkType &&
+                            canEdit &&
+                            current.status === 'in_progress' &&
+                            !current.relatedRecords?.some(
+                              (linked) =>
+                                linked.type === linkType &&
+                                linked.id === record.id,
+                            ) && (
+                              <Button
+                                variant="quiet"
+                                type="button"
+                                disabled={action.busy}
+                                onClick={() =>
+                                  showAction(
+                                    () =>
+                                      api.post(
+                                        `/clients/${client.id}/offboarding/links`,
+                                        { type: linkType, id: record.id },
+                                      ),
+                                    'Record linked.',
+                                  )
+                                }
+                              >
+                                Link
+                              </Button>
+                            )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mb-0 mt-1 text-sm text-muted">
+                      No outstanding {label.toLowerCase()} in your permitted
+                      scope.
+                    </p>
+                  )}
+                </div>
+              ))}
+            </section>
+            <section className="grid gap-2">
+              <h3>Offboarding checklist</h3>
+              {current.items?.length ? (
+                current.items.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
+                  >
+                    <div>
+                      <strong>{item.title}</strong>
+                      <p className="m-0 text-sm text-muted">
+                        {humanize(item.category)} ·{' '}
+                        {item.mandatory ? 'Required' : 'Optional'}
+                        {item.description ? ` · ${item.description}` : ''}
+                      </p>
+                      {item.note && <p className="m-0 text-sm">{item.note}</p>}
+                    </div>
+                    {canEdit && current.status === 'in_progress' ? (
+                      <Select
+                        aria-label={`Update ${item.title}`}
+                        value={item.status}
+                        onChange={(event) =>
+                          showAction(
+                            () =>
+                              api.patch(
+                                `/clients/${client.id}/offboarding/items/${item.id}`,
+                                { status: event.target.value },
+                              ),
+                            'Checklist updated.',
+                          )
+                        }
+                      >
+                        <option value="open">Open</option>
+                        <option value="done">Confirmed complete</option>
+                        <option value="not_applicable">Not applicable</option>
+                      </Select>
+                    ) : (
+                      <Badge
+                        tone={
+                          item.status === 'done'
+                            ? 'success'
+                            : item.status === 'not_applicable'
+                              ? 'neutral'
+                              : 'warning'
+                        }
+                      >
+                        {humanize(item.status)}
+                      </Badge>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <EmptyState>
+                  No checklist items were added from the selected template.
+                </EmptyState>
+              )}
+            </section>
+            {current.status === 'in_progress' && canEdit && (
+              <div className="grid gap-3 border-t border-border pt-4 sm:grid-cols-2">
+                <Field
+                  label={
+                    canOverride
+                      ? 'Override reason (only if required items remain)'
+                      : 'Override reason'
+                  }
+                >
+                  <Textarea
+                    value={overrideReason}
+                    onChange={(event) => setOverrideReason(event.target.value)}
+                    maxLength={2000}
+                    disabled={!canOverride}
+                  />
+                </Field>
+                <Field label="Cancel reason">
+                  <Textarea
+                    value={noticeText}
+                    onChange={(event) => setNoticeText(event.target.value)}
+                    maxLength={2000}
+                  />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={
+                      action.busy ||
+                      (canOverride &&
+                        current.items?.some(
+                          (item) => item.mandatory && item.status !== 'done',
+                        ) &&
+                        !overrideReason.trim())
+                    }
+                    onClick={() =>
+                      showAction(
+                        () =>
+                          api.post(
+                            `/clients/${client.id}/offboarding/complete`,
+                            { overrideReason },
+                          ),
+                        'Offboarding completed.',
+                        onChanged,
+                      )
+                    }
+                  >
+                    Complete and end relationship
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={action.busy || !noticeText.trim()}
+                    onClick={() =>
+                      showAction(
+                        () =>
+                          api.post(`/clients/${client.id}/offboarding/cancel`, {
+                            reason: noticeText,
+                          }),
+                        'Offboarding cancelled.',
+                        onChanged,
+                      )
+                    }
+                  >
+                    Cancel offboarding
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {canEdit && templates.data?.some((row) => row.archivedAt == null) && (
+          <div className="flex flex-wrap gap-2">
+            {templates.data.map((template) => (
+              <div
+                key={template.id}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <span>{template.name}</span>
+                <Button
+                  variant="quiet"
+                  type="button"
+                  onClick={() => {
+                    setTemplateName(template.name);
+                    setTemplateItems(
+                      template.items.map(
+                        ({ title, category, mandatory, description = '' }) => ({
+                          title,
+                          category,
+                          mandatory,
+                          description,
+                        }),
+                      ),
+                    );
+                    setEditingTemplate(template);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  variant="quiet"
+                  type="button"
+                  onClick={() =>
+                    void action.run(
+                      () =>
+                        api.delete(
+                          `/client-offboarding/templates/${template.id}`,
+                        ),
+                      'Template archived.',
+                    )
+                  }
+                >
+                  Archive
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {!current && !canEdit && (
+          <EmptyState>No offboarding workflow has been started.</EmptyState>
+        )}
+      </Card>
+      {workflow.data?.history?.length > 0 && (
+        <Card>
+          <h2>Offboarding history</h2>
+          <ol className="grid gap-2">
+            {workflow.data.history.map((record) => (
+              <li
+                key={record.id}
+                className="rounded-lg border border-border p-3"
+              >
+                <div className="flex flex-wrap justify-between gap-2">
+                  <strong>{humanize(record.status)}</strong>
+                  <span className="text-sm text-muted">
+                    {showDate(record.createdAt)}
+                  </span>
+                </div>
+                <p className="m-0 text-sm">{record.reason}</p>
+                {record.history?.map((event, index) => (
+                  <p className="m-0 text-sm text-muted" key={index}>
+                    {humanize(event.action)} · {showDate(event.at)}
+                    {event.reason ? ` · ${event.reason}` : ''}
+                  </p>
+                ))}
+                {canEdit && record.status !== 'in_progress' && (
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() => {
+                      const reopenReason = window.prompt(
+                        'Reason for reopening this offboarding workflow',
+                      );
+                      if (reopenReason?.trim())
+                        showAction(
+                          () =>
+                            api.post(
+                              `/clients/${client.id}/offboarding/reopen`,
+                              { reason: reopenReason.trim() },
+                            ),
+                          'Offboarding reopened.',
+                          onChanged,
+                        );
+                    }}
+                  >
+                    Reopen
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
+      {editingTemplate && (
+        <Modal
+          title={
+            editingTemplate.id
+              ? 'Edit offboarding template'
+              : 'New offboarding template'
+          }
+          open
+          onClose={() => setEditingTemplate(null)}
+        >
+          <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const items = templateItems.map((item) => ({
+                ...item,
+                title: item.title.trim(),
+              }));
+              if (items.some((item) => !item.title)) return;
+              showAction(
+                () =>
+                  editingTemplate.id
+                    ? api.patch(
+                        `/client-offboarding/templates/${editingTemplate.id}`,
+                        {
+                          name: templateName,
+                          items,
+                        },
+                      )
+                    : api.post('/client-offboarding/templates', {
+                        name: templateName,
+                        items,
+                      }),
+                editingTemplate.id
+                  ? 'Offboarding template updated.'
+                  : 'Offboarding template created.',
+              );
+              setEditingTemplate(null);
+              setTemplateName('');
+              setTemplateItems([
+                {
+                  title: '',
+                  category: 'final_deliverable',
+                  mandatory: true,
+                  description: '',
+                },
+              ]);
+            }}
+          >
+            <Field label="Template name">
+              <Input
+                value={templateName}
+                onChange={(event) => setTemplateName(event.target.value)}
+                required
+                maxLength={120}
+              />
+            </Field>
+            <h3>Ordered checklist items</h3>
+            {templateItems.map((item, index) => (
+              <fieldset
+                key={index}
+                className="grid gap-2 rounded-lg border border-border p-3"
+              >
+                <legend>Item {index + 1}</legend>
+                <Field label="Title">
+                  <Input
+                    value={item.title}
+                    onChange={(event) =>
+                      setTemplateItems((rows) =>
+                        rows.map((row, i) =>
+                          i === index
+                            ? { ...row, title: event.target.value }
+                            : row,
+                        ),
+                      )
+                    }
+                    required
+                    maxLength={120}
+                  />
+                </Field>
+                <Field label="Category">
+                  <Select
+                    value={item.category}
+                    onChange={(event) =>
+                      setTemplateItems((rows) =>
+                        rows.map((row, i) =>
+                          i === index
+                            ? { ...row, category: event.target.value }
+                            : row,
+                        ),
+                      )
+                    }
+                  >
+                    {offboardingCategories.map((category) => (
+                      <option key={category} value={category}>
+                        {humanize(category)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Instructions">
+                  <Textarea
+                    value={item.description}
+                    onChange={(event) =>
+                      setTemplateItems((rows) =>
+                        rows.map((row, i) =>
+                          i === index
+                            ? { ...row, description: event.target.value }
+                            : row,
+                        ),
+                      )
+                    }
+                    maxLength={2000}
+                  />
+                </Field>
+                <label className="flex items-center gap-2">
+                  <Input
+                    type="checkbox"
+                    checked={item.mandatory}
+                    onChange={(event) =>
+                      setTemplateItems((rows) =>
+                        rows.map((row, i) =>
+                          i === index
+                            ? { ...row, mandatory: event.target.checked }
+                            : row,
+                        ),
+                      )
+                    }
+                  />
+                  Required before completion
+                </label>
+                {templateItems.length > 1 && (
+                  <Button
+                    variant="quiet"
+                    type="button"
+                    onClick={() =>
+                      setTemplateItems((rows) =>
+                        rows.filter((_, i) => i !== index),
+                      )
+                    }
+                  >
+                    Remove item
+                  </Button>
+                )}
+              </fieldset>
+            ))}
+            <Button
+              variant="secondary"
+              type="button"
+              onClick={() =>
+                setTemplateItems((rows) => [
+                  ...rows,
+                  {
+                    title: '',
+                    category: 'other',
+                    mandatory: true,
+                    description: '',
+                  },
+                ])
+              }
+            >
+              Add checklist item
+            </Button>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={() => setEditingTemplate(null)}
+              >
+                Cancel
+              </Button>
+              <Button disabled={action.busy}>
+                {editingTemplate.id ? 'Save template' : 'Create template'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 const assetTypes = [
   'google_business_profile',
   'website',

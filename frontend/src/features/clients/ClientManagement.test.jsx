@@ -11,9 +11,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import api from '../../api/client.js';
 import { ClientDirectory } from './ClientDirectory.jsx';
 import { ClientProfile } from './ClientProfile.jsx';
+import { ClientEditor } from './ClientEditor.jsx';
+import { ClientGoals } from './ClientGoals.jsx';
 
 vi.mock('../../api/client.js', () => ({
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   errorMessage: () => 'Could not load client data.',
 }));
 
@@ -70,6 +72,184 @@ it('updates the client directory on pagination, status filtering, and search', a
   expect(screen.queryByRole('button', { name: 'Add client' })).toBeNull();
 });
 
+it('guides client creation through the staged profile flow and submits at review', async () => {
+  const user = userEvent.setup();
+  api.post.mockResolvedValue({ data: { matches: [] } });
+  const save = vi.fn();
+  render(
+    <ClientEditor
+      action={{
+        busy: false,
+        error: '',
+        message: '',
+        run: async (operation, _message, after) => after?.(await operation()),
+      }}
+      allowNotes={false}
+      cancel={vi.fn()}
+      save={save}
+    />,
+  );
+  expect(
+    screen.getByRole('heading', { name: 'Company information' }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(
+    screen.getByRole('heading', { name: 'Company information' }),
+  ).toBeInTheDocument();
+  await user.type(screen.getByLabelText('Company name'), 'Northstar Studio');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(
+    screen.getByRole('heading', { name: 'Contacts and stakeholders' }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(
+    screen.getByRole('heading', { name: 'Ownership and classification' }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(
+    screen.getByRole('heading', { name: 'Services and onboarding' }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(screen.getByText('Northstar Studio')).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Create and open profile' }),
+  );
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'Northstar Studio', contacts: [] }),
+    null,
+    expect.objectContaining({ serviceTemplateIds: [] }),
+  );
+  expect(api.post).toHaveBeenCalledWith('/clients/duplicate-check', {
+    name: 'Northstar Studio',
+    emails: [],
+  });
+});
+
+it('requires review of possible duplicate clients before creation', async () => {
+  const user = userEvent.setup();
+  const save = vi.fn();
+  api.post.mockResolvedValue({
+    data: {
+      matches: [
+        {
+          id: 'existing-client',
+          name: 'Northstar Studio',
+          clientRef: 'CL-EXISTING',
+          status: 'active',
+          matchedBy: ['company name'],
+        },
+      ],
+    },
+  });
+  render(
+    <MemoryRouter>
+      <ClientEditor
+        action={{
+          busy: false,
+          error: '',
+          message: '',
+          run: async (operation, _message, after) => after?.(await operation()),
+        }}
+        allowNotes={false}
+        cancel={vi.fn()}
+        save={save}
+      />
+    </MemoryRouter>,
+  );
+  await user.type(screen.getByLabelText('Company name'), 'Northstar Studio');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(
+    await screen.findByText('Possible existing clients found'),
+  ).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Create and open profile' }),
+  );
+  expect(save).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByLabelText(
+      'I reviewed these matches; this is a different client.',
+    ),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Create and open profile' }),
+  );
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'Northstar Studio' }),
+    null,
+    expect.anything(),
+  );
+});
+
+it('saves a client creation draft through the creator-scoped endpoint', async () => {
+  const user = userEvent.setup();
+  api.post.mockResolvedValue({ data: { id: 'draft-1' } });
+  render(
+    <ClientEditor
+      action={{
+        busy: false,
+        error: '',
+        message: '',
+        run: async (operation, _message, after) => after?.(await operation()),
+      }}
+      allowNotes={false}
+      cancel={vi.fn()}
+      save={vi.fn()}
+    />,
+  );
+  await user.type(screen.getByLabelText('Company name'), 'Draft Company');
+  await user.click(screen.getByRole('button', { name: 'Save Draft' }));
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledWith(
+      '/clients/drafts',
+      expect.objectContaining({
+        data: expect.objectContaining({ name: 'Draft Company' }),
+      }),
+    ),
+  );
+});
+
+it('loads permission-approved service, onboarding, and project choices in the setup stage', async () => {
+  const user = userEvent.setup();
+  const save = vi.fn();
+  api.get.mockImplementation(async (path) => ({
+    data:
+      path === '/service-templates'
+        ? [{ id: 'service-template', name: 'SEO plan' }]
+        : path === '/client-onboarding/templates'
+          ? [{ id: 'onboarding-template', name: 'Standard onboarding' }]
+          : [{ id: 'project-template', name: 'Launch project' }],
+  }));
+  render(
+    <ClientEditor
+      action={{ busy: false, error: '', message: '' }}
+      allowNotes={false}
+      cancel={vi.fn()}
+      save={save}
+      user={{
+        permissions: {
+          services: ['view', 'create'],
+          clients: ['onboarding.view', 'onboarding.edit'],
+          projects: ['create', 'edit', 'templates.view'],
+        },
+      }}
+    />,
+  );
+  await user.type(screen.getByLabelText('Company name'), 'Setup Client');
+  for (let step = 0; step < 3; step++)
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(
+    await screen.findByLabelText('Optional service plans'),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText('Onboarding template')).toBeInTheDocument();
+  expect(screen.getByLabelText('Project template')).toBeInTheDocument();
+  expect(api.get).toHaveBeenCalledWith('/service-templates');
+  expect(api.get).toHaveBeenCalledWith('/client-onboarding/templates');
+  expect(api.get).toHaveBeenCalledWith('/projects/templates');
+});
+
 it('offers the client tabs, hides internal notes, and shows documents for the current client', async () => {
   const user = userEvent.setup();
   const client = {
@@ -82,6 +262,19 @@ it('offers the client tabs, hides internal notes, and shows documents for the cu
   };
   api.get.mockImplementation(async (path) => {
     if (path === '/clients/profile') return { data: client };
+    if (path === '/clients/profile/overview')
+      return {
+        data: {
+          metrics: {
+            services: 2,
+            projects: 1,
+            tasks: { open: 4, overdue: 1 },
+            approvals: 1,
+            requests: 0,
+            onboarding: { total: 3, done: 2, open: 1 },
+          },
+        },
+      };
     if (path.startsWith('/scope-options'))
       return {
         data: {
@@ -173,6 +366,11 @@ it('offers the client tabs, hides internal notes, and shows documents for the cu
     expect(screen.getByRole('button', { name })).toBeInTheDocument();
   }
   expect(screen.getByText('Authorized contact')).toBeInTheDocument();
+  expect(
+    await screen.findByLabelText('Client overview metrics'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Active services')).toBeInTheDocument();
+  expect(screen.getByText('2 / 3')).toBeInTheDocument();
   expect(screen.queryByText('Confidential text')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Edit profile' })).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Documents' }));
@@ -210,6 +408,184 @@ it('offers the client tabs, hides internal notes, and shows documents for the cu
     }),
   );
   expect(await screen.findByLabelText(/File to upload/)).toBeInTheDocument();
+});
+
+it('shows backend-calculated client goal progress and history', async () => {
+  api.get.mockImplementation(async (path) => {
+    if (path === '/clients/goals-client/goals')
+      return {
+        data: [
+          {
+            id: 'goal-one',
+            clientId: 'goals-client',
+            name: 'Organic traffic',
+            category: 'Acquisition',
+            measurementUnit: 'sessions',
+            baselineValue: 100,
+            targetValue: 200,
+            currentValue: 150,
+            direction: 'increase',
+            progress: 50,
+            status: 'active',
+            targetDate: '2027-01-01',
+            dataSourceLabel: 'Manual entry',
+            needsAttention: false,
+            progressHistory: [
+              {
+                at: '2026-10-01T00:00:00.000Z',
+                currentValue: 100,
+                progress: 0,
+                source: 'manual',
+              },
+              {
+                at: '2026-11-01T00:00:00.000Z',
+                currentValue: 150,
+                progress: 50,
+                source: 'manual',
+              },
+            ],
+          },
+        ],
+      };
+    return { data: [] };
+  });
+  render(
+    <MemoryRouter>
+      <ClientGoals
+        client={{ id: 'goals-client' }}
+        user={{ permissions: { clients: ['goals.view'] } }}
+      />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('Organic traffic')).toBeInTheDocument();
+  expect(screen.getByText('150 / 200 sessions')).toBeInTheDocument();
+  expect(screen.getByText('50% progress · Manual entry')).toBeInTheDocument();
+  expect(screen.getByText('Progress history (2)')).toBeInTheDocument();
+  expect(
+    screen.getByRole('img', { name: 'Progress history for Organic traffic' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'New goal' })).toBeNull();
+});
+
+it('logs an internal client communication through the Activity timeline', async () => {
+  const user = userEvent.setup();
+  api.get.mockImplementation(async (path) => {
+    if (path === '/clients/comms')
+      return {
+        data: {
+          id: 'comms',
+          name: 'Comms client',
+          status: 'active',
+          contacts: [],
+        },
+      };
+    if (path === '/clients/comms/activity?page=1')
+      return { data: { items: [], page: 1, pageSize: 30, total: 0 } };
+    return { data: [] };
+  });
+  api.post.mockResolvedValue({
+    data: { shared: false, visibility: 'internal' },
+  });
+  const communicationsUser = {
+    permissions: {
+      clients: ['view', 'communications.log', 'communications.view'],
+    },
+  };
+  render(
+    <MemoryRouter initialEntries={['/clients/comms?tab=activity']}>
+      <Routes>
+        <Route
+          path="/clients/:id"
+          element={<ClientProfile user={communicationsUser} />}
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByRole('heading', { name: 'Comms client' }),
+  ).toBeInTheDocument();
+  await user.type(
+    screen.getByLabelText('Summary'),
+    'Discussed the delivery schedule.',
+  );
+  await user.click(screen.getByRole('button', { name: 'Save communication' }));
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledWith(
+      '/clients/comms/communications',
+      expect.objectContaining({
+        channel: 'email',
+        direction: 'outbound',
+        summary: 'Discussed the delivery schedule.',
+        followUpAt: null,
+      }),
+    ),
+  );
+  expect(
+    await screen.findByText('Communication added to internal history.'),
+  ).toBeInTheDocument();
+});
+
+it('previews impact and requires a reason before changing client status', async () => {
+  const user = userEvent.setup();
+  api.get.mockImplementation(async (path) => {
+    if (path === '/clients/profile')
+      return {
+        data: { id: 'profile', name: 'Profile Studio', status: 'active' },
+      };
+    if (path.startsWith('/clients/profile/lifecycle-preview'))
+      return {
+        data: {
+          proposedStatus: 'paused',
+          linkedRecords: { services: 2, openTasks: 3 },
+        },
+      };
+    if (path === '/clients/profile/lifecycle-history') return { data: [] };
+    return { data: [] };
+  });
+  api.patch.mockResolvedValue({ data: {} });
+  render(
+    <MemoryRouter initialEntries={['/clients/profile']}>
+      <Routes>
+        <Route
+          path="/clients/:id"
+          element={
+            <ClientProfile
+              user={{
+                permissions: {
+                  clients: ['view', 'edit', 'lifecycle.edit', 'lifecycle.view'],
+                },
+              }}
+            />
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await user.click(
+    await screen.findByRole('button', { name: 'Change status' }),
+  );
+  await user.click(screen.getByRole('combobox', { name: 'New status' }));
+  await user.click(await screen.findByRole('option', { name: 'Paused' }));
+  await user.type(
+    screen.getByLabelText('Reason for change'),
+    'The client requested a temporary pause.',
+  );
+  await user.click(screen.getByRole('button', { name: 'Preview impact' }));
+  expect(
+    await screen.findByText(/Linked records will remain unchanged/),
+  ).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Confirm status change' }),
+  );
+  await waitFor(() =>
+    expect(api.patch).toHaveBeenCalledWith(
+      '/clients/profile',
+      expect.objectContaining({
+        status: 'paused',
+        lifecycleReason: 'The client requested a temporary pause.',
+      }),
+    ),
+  );
 });
 
 it('locks the client Calendar tab to that client profile', async () => {

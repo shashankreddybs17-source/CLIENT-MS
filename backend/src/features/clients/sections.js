@@ -98,11 +98,22 @@ export async function clientActivity(
     ...activityModules,
     ...(legacy ? legacyActivityModules : []),
   ].filter((feature) => grants(auth.role, feature, 'view'));
+  const canViewCommunications = grants(
+    auth.role,
+    'clients',
+    'communications.view',
+  );
   const scoped = await recordQuery(db, auth, 'clients', 'view', {
     clientId,
     outcome: 'success',
     $or: [
-      { module: 'clients', projectId: null },
+      {
+        module: 'clients',
+        projectId: null,
+        action: canViewCommunications
+          ? { $exists: true }
+          : { $ne: 'communication_log' },
+      },
       {
         module: 'team',
         projectId: null,
@@ -125,6 +136,7 @@ export async function clientActivity(
       projectId: null,
       recordId: clientId,
       outcome: 'success',
+      action: { $ne: 'communication_log' },
     },
   );
   const query = { $or: [scoped, original] };
@@ -167,6 +179,8 @@ export async function clientActivity(
               : undefined,
       ...(module === 'clients' &&
         action === 'status_change' && { from: details?.from, to: details?.to }),
+      ...(module === 'clients' &&
+        action === 'communication_log' && { communication: details }),
     }),
   );
   return { items, total, page, pageSize };

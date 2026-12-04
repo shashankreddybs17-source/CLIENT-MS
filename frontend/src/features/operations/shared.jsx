@@ -1,6 +1,7 @@
 import api, { errorMessage } from '../../api/client.js';
 import { useState } from 'react';
 import {
+  Button,
   EmptyState,
   Field,
   Notice,
@@ -125,7 +126,7 @@ export function formValues(form, fields) {
             }),
           ),
         ];
-      if (type === 'json') {
+      if (type === 'json' || type === 'evidence') {
         if (!String(value ?? '').trim()) return [name, []];
         try {
           const parsed = JSON.parse(String(value));
@@ -145,7 +146,12 @@ export function formValues(form, fields) {
   );
 }
 
-export function FormFields({ fields, record = {}, lookups = {} }) {
+export function FormFields({
+  fields,
+  record = {},
+  lookups = {},
+  onFieldChange,
+}) {
   return (
     <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
       {fields.map((descriptor) => {
@@ -165,6 +171,16 @@ export function FormFields({ fields, record = {}, lookups = {} }) {
           type === 'tags' && Array.isArray(rawValue)
             ? rawValue.join(', ')
             : rawValue;
+        if (type === 'evidence')
+          return (
+            <EvidenceItemsField
+              key={name}
+              name={name}
+              label={label}
+              value={value}
+              files={lookups[source] ?? []}
+            />
+          );
         if (type === 'metrics')
           return (
             <fieldset
@@ -219,7 +235,11 @@ export function FormFields({ fields, record = {}, lookups = {} }) {
           const multi = type === 'multi';
           const items = source
             ? (lookups[source] ?? [])
-            : options.map((item) => ({ id: item, name: humanize(item) }));
+            : options.map((item) =>
+                typeof item === 'string'
+                  ? { id: item, name: humanize(item) }
+                  : item,
+              );
           const selected = multi
             ? Array.isArray(value)
               ? value
@@ -244,6 +264,7 @@ export function FormFields({ fields, record = {}, lookups = {} }) {
                 required={required}
                 multiple={multi}
                 defaultValue={selected}
+                onChange={(event) => onFieldChange?.(name, event.target.value)}
               >
                 {!multi && (
                   <option value="">
@@ -291,6 +312,112 @@ export function FormFields({ fields, record = {}, lookups = {} }) {
         );
       })}
     </div>
+  );
+}
+
+function EvidenceItemsField({ name, label, value, files }) {
+  const [items, setItems] = useState(() => (Array.isArray(value) ? value : []));
+  function change(index, fields) {
+    setItems((current) =>
+      current.map((item, itemIndex) =>
+        itemIndex === index ? { ...item, ...fields } : item,
+      ),
+    );
+  }
+  return (
+    <fieldset className="col-span-full grid gap-3 rounded-xl border border-border p-3.5">
+      <legend className="px-1 text-sm font-medium">{label}</legend>
+      <input type="hidden" name={name} value={JSON.stringify(items)} />
+      {items.map((item, index) => (
+        <div
+          key={index}
+          className="grid gap-2 rounded-lg border border-border bg-slate-50 p-3 sm:grid-cols-[130px_minmax(180px,1fr)_auto] sm:items-end"
+        >
+          <Field label="Evidence type">
+            <Select
+              value={item.type}
+              onChange={(event) =>
+                change(index, {
+                  type: event.target.value,
+                  value: '',
+                  fileId: undefined,
+                })
+              }
+            >
+              {['link', 'text', 'file', 'screenshot'].map((type) => (
+                <option key={type} value={type}>
+                  {humanize(type)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {['file', 'screenshot'].includes(item.type) ? (
+            <Field label="Evidence file">
+              <Select
+                value={item.fileId ?? ''}
+                onChange={(event) =>
+                  change(index, { fileId: event.target.value })
+                }
+                required
+              >
+                <option value="">Choose an authorized file</option>
+                {files.map((file) => (
+                  <option key={file.id} value={file.id}>
+                    {file.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : (
+            <Field
+              label={item.type === 'link' ? 'Evidence URL' : 'Evidence text'}
+            >
+              <Input
+                type={item.type === 'link' ? 'url' : 'text'}
+                value={item.value ?? ''}
+                onChange={(event) =>
+                  change(index, { value: event.target.value })
+                }
+                maxLength={4000}
+                required
+              />
+            </Field>
+          )}
+          <Button
+            type="button"
+            variant="quiet"
+            onClick={() =>
+              setItems((current) => current.filter((_, i) => i !== index))
+            }
+          >
+            Remove
+          </Button>
+          {['file', 'screenshot'].includes(item.type) && (
+            <Field label="Caption">
+              <Input
+                value={item.caption ?? ''}
+                onChange={(event) =>
+                  change(index, { caption: event.target.value })
+                }
+                maxLength={300}
+              />
+            </Field>
+          )}
+        </div>
+      ))}
+      <div>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={items.length >= 40}
+          onClick={() =>
+            setItems((current) => [...current, { type: 'link', value: '' }])
+          }
+        >
+          Add evidence
+        </Button>
+      </div>
+    </fieldset>
   );
 }
 

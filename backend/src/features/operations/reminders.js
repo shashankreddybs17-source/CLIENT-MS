@@ -7,6 +7,14 @@ import {
   enqueueClientAssetExpiryReminders,
 } from '../clients/extensions.js';
 import {
+  deliverClientGoalSnapshot,
+  enqueueClientGoalSnapshots,
+} from '../clients/success.js';
+import {
+  deliverClientContractReminder,
+  enqueueClientContractReminders,
+} from '../clients/contracts.js';
+import {
   deliverProjectSnapshot,
   enqueueProjectSnapshots,
 } from '../projects/extensions.js';
@@ -431,6 +439,10 @@ export async function runDueJob(db, workerId, now = new Date()) {
       await deliverReminder(db, job.payload, now);
     } else if (job.type === 'client-asset-expiry') {
       await deliverClientAssetExpiryReminder(db, job.payload);
+    } else if (job.type === 'client-goal-progress') {
+      await deliverClientGoalSnapshot(db, job.payload, now);
+    } else if (job.type === 'client-contract-renewal') {
+      await deliverClientContractReminder(db, job.payload);
     } else if (job.type === 'project-weekly-snapshot') {
       await deliverProjectSnapshot(db, job.payload, now);
     } else if (job.type === 'service-period') {
@@ -461,6 +473,8 @@ export function startWorkspaceJobs(db) {
     await enqueueMeetingReminders(db, now);
     await enqueueCalendarReminders(db, now);
     await enqueueClientAssetExpiryReminders(db, now);
+    await enqueueClientGoalSnapshots(db, now);
+    await enqueueClientContractReminders(db, now);
     await enqueueProjectSnapshots(db, now);
     await enqueueServiceScheduleJobs(db, now);
     await enqueueScorecardJobs(db, now);

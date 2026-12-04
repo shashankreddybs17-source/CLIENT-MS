@@ -82,13 +82,14 @@ export const modules = {
         'Service deliverable',
         'serviceDeliverables',
       ),
-      field('evidenceItems', 'Evidence (JSON)', 'json'),
+      field('evidenceItems', 'Evidence', 'evidence', { source: 'files' }),
     ],
   },
   work: {
     singular: 'work entry',
     columns: [
       'category',
+      'subCategory',
       'performedAt',
       'units',
       'status',
@@ -113,9 +114,19 @@ export const modules = {
       choose(
         'category',
         'Category',
-        ['seo', 'gmb', 'ads', 'social', 'blog', 'other'],
+        [
+          'seo',
+          'gmb',
+          'ads',
+          'social',
+          'social_post',
+          'social_reel',
+          'blog',
+          'other',
+        ],
         'seo',
       ),
+      field('subCategory', 'Subcategory', 'text'),
       when('performedAt', 'Performed at', true),
       field('units', 'Units delivered', 'number', {
         min: 1,
@@ -131,7 +142,7 @@ export const modules = {
       reference('evidenceIds', 'Evidence files', 'files', false, true),
       field('extraWork', 'Extra work', 'checkbox'),
       field('metrics', 'Performance metrics', 'metrics'),
-      field('evidenceItems', 'Evidence items (JSON)', 'json'),
+      field('evidenceItems', 'Evidence', 'evidence', { source: 'files' }),
       reference('taskId', 'Linked task', 'tasks'),
       choose('status', 'Entry status', ['draft', 'delivered'], 'delivered'),
       field(

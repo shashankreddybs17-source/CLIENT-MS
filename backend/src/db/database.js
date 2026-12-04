@@ -65,6 +65,11 @@ export async function initializeDatabase(db) {
     db.collection('roles').createIndex({ nameKey: 1 }, { unique: true }),
     db.collection('clients').createIndexes([
       {
+        key: { clientRef: 1 },
+        unique: true,
+        partialFilterExpression: { clientRef: { $type: 'string' } },
+      },
+      {
         key: { nameKey: 1 },
         unique: true,
         partialFilterExpression: { nameKey: { $exists: true } },
@@ -75,7 +80,25 @@ export async function initializeDatabase(db) {
         partialFilterExpression: { emailKeys: { $exists: true } },
       },
       { key: { archivedAt: 1, name: 1, _id: 1 } },
+      { key: { archivedAt: 1, status: 1, updatedAt: -1 } },
+      { key: { archivedAt: 1, accountOwnerId: 1, name: 1 } },
+      { key: { archivedAt: 1, backupOwnerId: 1, name: 1 } },
+      { key: { archivedAt: 1, startDate: 1, name: 1 } },
+      { key: { archivedAt: 1, industry: 1, clientType: 1, priority: 1 } },
+      { key: { archivedAt: 1, tags: 1 } },
     ]),
+    db
+      .collection('clientDrafts')
+      .createIndexes([
+        { key: { createdBy: 1, updatedAt: -1 } },
+        { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+      ]),
+    db
+      .collection('clientLifecycleHistory')
+      .createIndexes([
+        { key: { clientId: 1, recordedAt: -1 } },
+        { key: { actorId: 1, recordedAt: -1 } },
+      ]),
     db
       .collection('clientOnboardingTemplates')
       .createIndex({ archivedAt: 1, name: 1 }),
@@ -86,6 +109,35 @@ export async function initializeDatabase(db) {
         name: 'client_onboarding_template_item_unique',
         unique: true,
         partialFilterExpression: { templateItemId: { $exists: true } },
+      },
+    ]),
+    db
+      .collection('clientOffboardingTemplates')
+      .createIndex({ archivedAt: 1, name: 1 }),
+    db.collection('clientOffboardings').createIndexes([
+      { key: { clientId: 1, createdAt: -1 } },
+      {
+        key: { clientId: 1 },
+        name: 'one_active_client_offboarding',
+        unique: true,
+        partialFilterExpression: { status: 'in_progress' },
+      },
+    ]),
+    db
+      .collection('clientGoals')
+      .createIndexes([
+        { key: { clientId: 1, archivedAt: 1, targetDate: 1 } },
+        { key: { serviceId: 1, archivedAt: 1 } },
+        { key: { projectId: 1, archivedAt: 1 } },
+      ]),
+    db.collection('clientContracts').createIndexes([
+      { key: { clientId: 1, archivedAt: 1, renewalDate: 1 } },
+      { key: { ownerId: 1, renewalDate: 1, archivedAt: 1 } },
+      {
+        key: { clientId: 1, referenceId: 1 },
+        name: 'client_contract_reference_unique',
+        unique: true,
+        partialFilterExpression: { archivedAt: null },
       },
     ]),
     db
@@ -184,6 +236,12 @@ export async function initializeDatabase(db) {
       },
     ]),
     db
+      .collection('taskComments')
+      .createIndexes([
+        { key: { taskId: 1, archivedAt: 1, createdAt: -1 } },
+        { key: { clientId: 1, projectId: 1, createdAt: -1 } },
+      ]),
+    db
       .collection('workVersions')
       .createIndexes([
         { key: { workId: 1, version: 1 }, unique: true },
@@ -265,6 +323,31 @@ export async function initializeDatabase(db) {
         { key: { status: 1, updatedAt: 1 } },
       ]),
   ]);
+  await db.collection('clients').updateMany(
+    {
+      $or: [
+        { clientRef: { $exists: false } },
+        { clientType: { $exists: false } },
+        { priority: { $exists: false } },
+        { tags: { $exists: false } },
+      ],
+    },
+    [
+      {
+        $set: {
+          clientRef: {
+            $ifNull: [
+              '$clientRef',
+              { $concat: ['CL-', { $toUpper: { $toString: '$_id' } }] },
+            ],
+          },
+          clientType: { $ifNull: ['$clientType', 'business'] },
+          priority: { $ifNull: ['$priority', 'standard'] },
+          tags: { $ifNull: ['$tags', []] },
+        },
+      },
+    ],
+  );
   await seedRoles(db);
   await initializeProjectItems(db);
   await initializeServiceAutomation(db);

@@ -24,8 +24,18 @@ import { humanize } from '../operations/definitions.js';
 import { showDate, useAction } from '../operations/shared.jsx';
 import { ProjectForm, projectStatuses } from './ProjectForm.jsx';
 import { ProjectTemplates } from './ProjectTemplates.jsx';
+import { CalendarRange } from 'lucide-react';
 
 const statusChoices = ['all', ...projectStatuses, 'archived'];
+const projectStatusTone = (status) =>
+  ({
+    planned: 'neutral',
+    active: 'info',
+    on_hold: 'warning',
+    completed: 'success',
+    cancelled: 'danger',
+    archived: 'neutral',
+  })[status] ?? 'neutral';
 
 export function ProjectDirectory({ user }) {
   const [params, setParams] = useSearchParams();
@@ -208,6 +218,16 @@ export function ProjectDirectory({ user }) {
           >
             Board
           </Button>
+          <Button
+            type="button"
+            variant={view === 'timeline' ? 'secondary' : 'quiet'}
+            className="min-h-8 px-2.5 text-xs"
+            aria-pressed={view === 'timeline'}
+            icon={CalendarRange}
+            onClick={() => setView('timeline')}
+          >
+            Timeline
+          </Button>
         </div>
         {(filters.search ||
           filters.status !== 'all' ||
@@ -331,9 +351,8 @@ export function ProjectDirectory({ user }) {
                 {[
                   'Project',
                   'Client',
-                  ...(can(user, 'projects', 'health.view')
-                    ? ['Health', 'Progress']
-                    : []),
+                  ...(can(user, 'projects', 'health.view') ? ['Health'] : []),
+                  'Progress',
                   'Status',
                   'Next milestone',
                   'Due date',
@@ -402,11 +421,15 @@ export function ProjectDirectory({ user }) {
                             : '—'}
                         </Badge>
                       </td>
-                      <td>{item.progress?.percent ?? 0}%</td>
                     </>
                   )}
+                  <td>{item.progress?.percent ?? 0}%</td>
                   <td>
-                    <Badge tone="success">
+                    <Badge
+                      tone={projectStatusTone(
+                        item.archivedAt ? 'archived' : item.status,
+                      )}
+                    >
                       {item.archivedAt ? 'Archived' : humanize(item.status)}
                     </Badge>
                   </td>
@@ -484,6 +507,9 @@ export function ProjectDirectory({ user }) {
           })}
         </div>
       )}
+      {items?.length > 0 && view === 'timeline' && (
+        <ProjectTimeline items={items} />
+      )}
       {resource.data && (page > 1 || total > pageSize) && (
         <Pagination
           page={page}
@@ -493,5 +519,61 @@ export function ProjectDirectory({ user }) {
         />
       )}
     </>
+  );
+}
+
+function ProjectTimeline({ items }) {
+  const dates = items.flatMap((item) =>
+    [item.startsAt, item.dueAt].filter(Boolean).map((value) => new Date(value)),
+  );
+  const today = new Date();
+  const start = dates.length
+    ? Math.min(...dates.map((date) => date.getTime()))
+    : today.getTime();
+  const end = dates.length
+    ? Math.max(...dates.map((date) => date.getTime()))
+    : today.getTime() + 86_400_000;
+  const span = Math.max(86_400_000, end - start);
+  return (
+    <Card title="Project timeline · current page" className="shadow-sm">
+      <p className="m-0 mb-3 text-xs text-text-secondary">
+        {new Date(start).toLocaleDateString()} –{' '}
+        {new Date(end).toLocaleDateString()}
+      </p>
+      <div className="grid gap-3 overflow-x-auto">
+        {items.map((item) => {
+          const from = item.startsAt
+            ? new Date(item.startsAt).getTime()
+            : start;
+          const to = item.dueAt ? new Date(item.dueAt).getTime() : from;
+          const left = Math.max(
+            0,
+            Math.min(100, ((from - start) / span) * 100),
+          );
+          const width = Math.max(
+            2,
+            Math.min(100 - left, ((to - from) / span) * 100),
+          );
+          return (
+            <div
+              key={item.id}
+              className="grid min-w-[620px] grid-cols-[180px_minmax(280px,1fr)_120px] items-center gap-3"
+            >
+              <span className="truncate text-sm font-medium">{item.name}</span>
+              <div className="relative h-3 rounded-full bg-slate-100">
+                <div
+                  className="absolute top-0 h-3 rounded-full bg-primary"
+                  style={{ left: `${left}%`, width: `${width}%` }}
+                  aria-label={`${item.name}, ${showDate(item.startsAt)} to ${showDate(item.dueAt)}`}
+                />
+              </div>
+              <span className="text-xs text-text-secondary">
+                {showDate(item.startsAt)} – {showDate(item.dueAt)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }

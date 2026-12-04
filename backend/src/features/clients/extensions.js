@@ -8,6 +8,7 @@ import {
   scopedQuery,
 } from '../../security/authorization.js';
 import { audit } from '../../security/audit.js';
+import { grants } from '../../security/permissions.js';
 import { notify } from '../operations/notifications.js';
 import { active, recordId } from '../operations/scope.js';
 import { calculatePace } from '../operations/work-tracker.js';
@@ -18,6 +19,9 @@ const onboardingEdit = 'onboarding.edit';
 const assetsView = 'assets.view';
 const assetsEdit = 'assets.edit';
 const handoverAction = 'handover';
+const offboardingView = 'offboarding.view';
+const offboardingEdit = 'offboarding.edit';
+const offboardingOverride = 'offboarding.override';
 const defaultHealthRules = {
   status: { green: 80, amber: 50 },
   delivery: {
@@ -493,6 +497,53 @@ const onboardingChange = z.strictObject({
   status: z.enum(['open', 'done', 'skipped']),
   skipReason: z.string().trim().max(1000).default(''),
   ownerId: objectId.nullable().optional(),
+});
+const offboardingCategories = [
+  'final_deliverable',
+  'task_review',
+  'approval_review',
+  'request_review',
+  'contract_termination',
+  'service_termination',
+  'asset_handover',
+  'access_revocation',
+  'document_handover',
+  'exit_feedback',
+  'signoff',
+  'other',
+];
+const offboardingTemplateItem = z.strictObject({
+  title: name,
+  category: z.enum(offboardingCategories),
+  mandatory: z.boolean().default(true),
+  description: z.string().trim().max(2000).default(''),
+});
+const offboardingTemplateInput = z.strictObject({
+  name,
+  description: z.string().trim().max(2000).default(''),
+  items: z.array(offboardingTemplateItem).min(1).max(100),
+});
+const linkedRecord = z.strictObject({
+  type: z.enum(['task', 'document', 'service']),
+  id: objectId,
+});
+const offboardingStartInput = z.strictObject({
+  templateId: objectId.nullable().default(null),
+  reason: z.string().trim().min(1).max(2000),
+  effectiveDate: z.iso.date(),
+  ownerId: objectId.nullable().default(null),
+  contractTerminationReference: z.string().trim().max(500).default(''),
+  relatedRecords: z.array(linkedRecord).max(100).default([]),
+});
+const offboardingItemChange = z.strictObject({
+  status: z.enum(['open', 'done', 'not_applicable']),
+  note: z.string().trim().max(2000).default(''),
+});
+const reasonInput = z.strictObject({
+  reason: z.string().trim().min(1).max(2000),
+});
+const completeOffboardingInput = z.strictObject({
+  overrideReason: z.string().trim().max(2000).default(''),
 });
 const healthSettings = z.strictObject({
   status: z
@@ -1176,6 +1227,624 @@ export function clientExtensionRoutes(db) {
     }
     res.json({ moved });
   });
+
+  const templates = db.collection('clientOffboardingTemplates');
+  const offboardings = db.collection('clientOffboardings');
+  async function validateOffboardingLinks(request, clientId, records) {
+    for (const record of records) {
+      const collection =
+        record.type === 'task'
+          ? 'tasks'
+          : record.type === 'document'
+            ? 'documents'
+            : 'services';
+      const permissionModule = collection;
+      if (!grants(request.auth.role, permissionModule, 'view'))
+        await deny(db, request, permissionModule, 'view', record.id);
+      const query = await scopedQuery(
+        db,
+        request.auth,
+        permissionModule,
+        'view',
+        'clientId',
+        'projectId',
+        { _id: record.id, clientId, archivedAt: null },
+        { mixed: true },
+      );
+      const found = await db.collection(collection).findOne(query);
+      if (!found && request.auth.user.userType !== 'admin')
+        await deny(db, request, permissionModule, 'view', record.id);
+      if (!found)
+        throw new HttpError(
+          400,
+          `Choose an active ${record.type} belonging to this client.`,
+          'INVALID_OFFBOARDING_LINK',
+        );
+    }
+  }
+  async function getOffboardingView(client, request) {
+    const rows = await offboardings
+      .find({ clientId: client._id })
+      .sort({ createdAt: -1 })
+      .toArray();
+    const authorizedRows = async (
+      module,
+      collection,
+      filter,
+      projection,
+      sort,
+    ) => {
+      if (!grants(request.auth.role, module, 'view')) return [];
+      const query = await scopedQuery(
+        db,
+        request.auth,
+        module,
+        'view',
+        'clientId',
+        'projectId',
+        { clientId: client._id, archivedAt: null, ...filter },
+        { mixed: true },
+      );
+      return db
+        .collection(collection)
+        .find(query)
+        .project(projection)
+        .sort(sort)
+        .limit(100)
+        .toArray();
+    };
+    const [tasks, approvals, requests, services, documents] = await Promise.all(
+      [
+        authorizedRows(
+          'tasks',
+          'tasks',
+          { status: { $ne: 'done' } },
+          { title: 1, status: 1, dueAt: 1 },
+          { dueAt: 1 },
+        ),
+        authorizedRows(
+          'approvals',
+          'approvals',
+          { stage: { $in: ['pending_internal', 'pending_client'] } },
+          { title: 1, stage: 1, createdAt: 1 },
+          { createdAt: 1 },
+        ),
+        authorizedRows(
+          'requests',
+          'requests',
+          { status: { $nin: ['resolved', 'rejected', 'closed', 'declined'] } },
+          { title: 1, status: 1, dueAt: 1 },
+          { dueAt: 1 },
+        ),
+        authorizedRows(
+          'services',
+          'services',
+          { status: { $ne: 'ended' } },
+          { name: 1, status: 1, endsOn: 1 },
+          { name: 1 },
+        ),
+        authorizedRows(
+          'documents',
+          'documents',
+          {},
+          { name: 1, category: 1, shared: 1 },
+          { name: 1 },
+        ),
+      ],
+    );
+    return {
+      current: rows.find((row) => row.status === 'in_progress') ?? null,
+      history: rows.map(publicRecord),
+      review: {
+        tasks: tasks.map(publicRecord),
+        approvals: approvals.map(publicRecord),
+        requests: requests.map(publicRecord),
+        services: services.map(publicRecord),
+        documents: documents.map(publicRecord),
+      },
+    };
+  }
+  router.get(
+    '/client-offboarding/templates',
+    permit(offboardingView),
+    async (_req, res) => {
+      res.json(
+        (
+          await templates.find({ archivedAt: null }).sort({ name: 1 }).toArray()
+        ).map(publicRecord),
+      );
+    },
+  );
+  router.post(
+    '/client-offboarding/templates',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const fields = read(offboardingTemplateInput, req.body);
+      const now = new Date();
+      const record = {
+        ...fields,
+        items: fields.items.map((item, position) => ({
+          ...item,
+          position,
+          _id: new ObjectId(),
+        })),
+        _id: new ObjectId(),
+        shared: false,
+        archivedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await templates.insertOne(record);
+      await log(req, 'offboarding_template_create', record._id, {
+        name: record.name,
+      });
+      res.status(201).json(publicRecord(record));
+    },
+  );
+  router.patch(
+    '/client-offboarding/templates/:id',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const templateId = read(objectId, req.params.id);
+      const fields = read(offboardingTemplateInput.partial(), req.body);
+      const prior = await templates.findOne({
+        _id: templateId,
+        archivedAt: null,
+      });
+      if (!prior)
+        throw new HttpError(
+          404,
+          'Offboarding template not found.',
+          'NOT_FOUND',
+        );
+      const changes = {
+        ...fields,
+        ...(fields.items && {
+          items: fields.items.map((item, position) => ({
+            ...item,
+            position,
+            _id: prior.items[position]?._id ?? new ObjectId(),
+          })),
+        }),
+        updatedAt: new Date(),
+      };
+      await templates.updateOne(
+        { _id: templateId, archivedAt: null },
+        { $set: changes },
+      );
+      await log(req, 'offboarding_template_edit', templateId, {
+        fields: Object.keys(fields),
+      });
+      res.json(publicRecord({ ...prior, ...changes }));
+    },
+  );
+  router.delete(
+    '/client-offboarding/templates/:id',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const templateId = read(objectId, req.params.id);
+      const result = await templates.updateOne(
+        { _id: templateId, archivedAt: null },
+        {
+          $set: {
+            archivedAt: new Date(),
+            shared: false,
+            updatedAt: new Date(),
+          },
+        },
+      );
+      if (!result.modifiedCount)
+        throw new HttpError(
+          404,
+          'Offboarding template not found.',
+          'NOT_FOUND',
+        );
+      await log(req, 'offboarding_template_archive', templateId, {});
+      res.sendStatus(204);
+    },
+  );
+  router.get(
+    '/clients/:id/offboarding',
+    permit(offboardingView),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingView);
+      res.json(await getOffboardingView(client, req));
+    },
+  );
+  router.post(
+    '/clients/:id/offboarding',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingEdit);
+      const fields = read(offboardingStartInput, req.body);
+      if (client.status === 'ended')
+        throw new HttpError(
+          409,
+          'This client relationship has already ended.',
+          'CLIENT_ENDED',
+        );
+      if (
+        fields.ownerId &&
+        !(await db.collection('assignments').findOne({
+          clientId: client._id,
+          projectId: null,
+          userId: fields.ownerId,
+        }))
+      )
+        throw new HttpError(
+          400,
+          'The responsible owner must be assigned to this client.',
+          'INVALID_ASSIGNEE',
+        );
+      await validateOffboardingLinks(req, client._id, fields.relatedRecords);
+      const template = fields.templateId
+        ? await templates.findOne({ _id: fields.templateId, archivedAt: null })
+        : null;
+      if (fields.templateId && !template)
+        throw new HttpError(
+          400,
+          'Choose an active offboarding template.',
+          'INVALID_TEMPLATE',
+        );
+      const now = new Date();
+      const record = {
+        _id: new ObjectId(),
+        clientId: client._id,
+        status: 'in_progress',
+        reason: fields.reason,
+        effectiveDate: fields.effectiveDate,
+        ownerId: fields.ownerId,
+        contractTerminationReference: fields.contractTerminationReference,
+        templateId: template?._id ?? null,
+        templateName: template?.name ?? null,
+        relatedRecords: fields.relatedRecords,
+        items: (template?.items ?? []).map((item, position) => ({
+          ...item,
+          position,
+          status: 'open',
+          note: '',
+          completedBy: null,
+          completedAt: null,
+        })),
+        history: [
+          {
+            action: 'started',
+            actorId: req.auth.user._id,
+            at: now,
+            reason: fields.reason,
+          },
+        ],
+        shared: false,
+        createdBy: req.auth.user._id,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+      };
+      try {
+        await offboardings.insertOne(record);
+      } catch (error) {
+        if (error.code === 11000)
+          throw new HttpError(
+            409,
+            'An offboarding workflow is already in progress.',
+            'OFFBOARDING_EXISTS',
+          );
+        throw error;
+      }
+      await log(req, 'offboarding_started', client._id, {
+        offboardingId: record._id,
+        effectiveDate: fields.effectiveDate,
+        reason: fields.reason,
+      });
+      res.status(201).json(publicRecord(record));
+    },
+  );
+  router.patch(
+    '/clients/:id/offboarding/items/:itemId',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingEdit);
+      const itemId = read(objectId, req.params.itemId);
+      const fields = read(offboardingItemChange, req.body);
+      const record = await offboardings.findOne({
+        clientId: client._id,
+        status: 'in_progress',
+      });
+      const item = record?.items.find((row) => row._id.equals(itemId));
+      if (!record || !item)
+        throw new HttpError(404, 'Offboarding item not found.', 'NOT_FOUND');
+      const now = new Date();
+      const updated = {
+        ...item,
+        ...fields,
+        completedBy: fields.status === 'done' ? req.auth.user._id : null,
+        completedAt: fields.status === 'done' ? now : null,
+      };
+      await offboardings.updateOne(
+        { _id: record._id, status: 'in_progress', 'items._id': itemId },
+        {
+          $set: { 'items.$': updated, updatedAt: now },
+          $push: {
+            history: {
+              action: 'item_changed',
+              itemId,
+              title: item.title,
+              from: item.status,
+              to: fields.status,
+              actorId: req.auth.user._id,
+              at: now,
+              note: fields.note,
+            },
+          },
+        },
+      );
+      await log(req, 'offboarding_item_changed', client._id, {
+        offboardingId: record._id,
+        itemId,
+        title: item.title,
+        from: item.status,
+        to: fields.status,
+      });
+      res.json(publicRecord(updated));
+    },
+  );
+  router.post(
+    '/clients/:id/offboarding/links',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingEdit);
+      const fields = read(linkedRecord, req.body);
+      await validateOffboardingLinks(req, client._id, [fields]);
+      const record = await offboardings.findOne({
+        clientId: client._id,
+        status: 'in_progress',
+      });
+      if (!record)
+        throw new HttpError(404, 'Active offboarding not found.', 'NOT_FOUND');
+      const exists = record.relatedRecords.some(
+        (row) => row.type === fields.type && row.id.equals(fields.id),
+      );
+      if (exists) return res.json({ relatedRecords: record.relatedRecords });
+      const now = new Date();
+      await offboardings.updateOne(
+        { _id: record._id, status: 'in_progress' },
+        {
+          $addToSet: { relatedRecords: fields },
+          $set: { updatedAt: now },
+          $push: {
+            history: {
+              action: 'record_linked',
+              actorId: req.auth.user._id,
+              at: now,
+              type: fields.type,
+              linkedRecordId: fields.id,
+            },
+          },
+        },
+      );
+      await log(req, 'offboarding_record_linked', client._id, {
+        offboardingId: record._id,
+        type: fields.type,
+        linkedRecordId: fields.id,
+      });
+      res
+        .status(201)
+        .json({ relatedRecords: [...record.relatedRecords, fields] });
+    },
+  );
+  router.delete(
+    '/clients/:id/offboarding/links/:type/:recordId',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingEdit);
+      const type = read(
+        z.enum(['task', 'document', 'service']),
+        req.params.type,
+      );
+      const linkedRecordId = read(objectId, req.params.recordId);
+      const record = await offboardings.findOne({
+        clientId: client._id,
+        status: 'in_progress',
+      });
+      if (!record)
+        throw new HttpError(404, 'Active offboarding not found.', 'NOT_FOUND');
+      const result = await offboardings.updateOne(
+        { _id: record._id, status: 'in_progress' },
+        {
+          $pull: { relatedRecords: { type, id: linkedRecordId } },
+          $set: { updatedAt: new Date() },
+          $push: {
+            history: {
+              action: 'record_unlinked',
+              actorId: req.auth.user._id,
+              at: new Date(),
+              type,
+              linkedRecordId,
+            },
+          },
+        },
+      );
+      if (!result.modifiedCount)
+        throw new HttpError(404, 'Linked record not found.', 'NOT_FOUND');
+      await log(req, 'offboarding_record_unlinked', client._id, {
+        offboardingId: record._id,
+        type,
+        linkedRecordId,
+      });
+      res.sendStatus(204);
+    },
+  );
+  router.post(
+    '/clients/:id/offboarding/complete',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingEdit);
+      const { overrideReason } = read(completeOffboardingInput, req.body);
+      const record = await offboardings.findOne({
+        clientId: client._id,
+        status: 'in_progress',
+      });
+      if (!record)
+        throw new HttpError(404, 'Active offboarding not found.', 'NOT_FOUND');
+      const pending = record.items.filter(
+        (item) => item.mandatory && item.status !== 'done',
+      );
+      if (pending.length) {
+        if (!overrideReason)
+          throw new HttpError(
+            409,
+            'Complete all mandatory items or provide an authorized override reason.',
+            'MANDATORY_ITEMS_OPEN',
+            { pending: pending.map(({ title }) => title) },
+          );
+        if (!grants(req.auth.role, 'clients', offboardingOverride))
+          await deny(db, req, 'clients', offboardingOverride, client._id);
+      }
+      const now = new Date();
+      const updated = await offboardings.findOneAndUpdate(
+        { _id: record._id, status: 'in_progress' },
+        {
+          $set: { status: 'completed', completedAt: now, updatedAt: now },
+          $push: {
+            history: {
+              action: 'completed',
+              actorId: req.auth.user._id,
+              at: now,
+              overrideReason: pending.length ? overrideReason : '',
+            },
+          },
+        },
+        { returnDocument: 'after' },
+      );
+      if (!updated)
+        throw new HttpError(
+          409,
+          'Offboarding changed; refresh and retry.',
+          'CONFLICT',
+        );
+      await clients.updateOne(
+        { _id: client._id, archivedAt: null },
+        { $set: { status: 'ended', updatedAt: now } },
+      );
+      await log(req, 'offboarding_completed', client._id, {
+        offboardingId: record._id,
+        pendingItemsOverridden: pending.length,
+        overrideReason: pending.length ? overrideReason : '',
+      });
+      res.json(publicRecord(updated));
+    },
+  );
+  router.post(
+    '/clients/:id/offboarding/cancel',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingEdit);
+      const { reason } = read(reasonInput, req.body);
+      const record = await offboardings.findOne({
+        clientId: client._id,
+        status: 'in_progress',
+      });
+      if (!record)
+        throw new HttpError(404, 'Active offboarding not found.', 'NOT_FOUND');
+      const now = new Date();
+      const result = await offboardings.updateOne(
+        { _id: record._id, status: 'in_progress' },
+        {
+          $set: { status: 'cancelled', cancelledAt: now, updatedAt: now },
+          $push: {
+            history: {
+              action: 'cancelled',
+              actorId: req.auth.user._id,
+              at: now,
+              reason,
+            },
+          },
+        },
+      );
+      if (!result.modifiedCount)
+        throw new HttpError(
+          409,
+          'Offboarding changed; refresh and retry.',
+          'CONFLICT',
+        );
+      if (client.status === 'ended')
+        await clients.updateOne(
+          { _id: client._id },
+          { $set: { status: 'active', updatedAt: now } },
+        );
+      await log(req, 'offboarding_cancelled', client._id, {
+        offboardingId: record._id,
+        reason,
+      });
+      res.sendStatus(204);
+    },
+  );
+  router.post(
+    '/clients/:id/offboarding/reopen',
+    permit(offboardingEdit),
+    async (req, res) => {
+      const client = await scopedClient(req, offboardingEdit);
+      const { reason } = read(reasonInput, req.body);
+      const record = await offboardings
+        .find({
+          clientId: client._id,
+          status: { $in: ['cancelled', 'completed'] },
+        })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .next();
+      if (!record)
+        throw new HttpError(
+          404,
+          'A completed or cancelled offboarding workflow was not found.',
+          'NOT_FOUND',
+        );
+      const now = new Date();
+      const result = await offboardings.updateOne(
+        { _id: record._id, status: record.status },
+        {
+          $set: {
+            status: 'in_progress',
+            completedAt: null,
+            cancelledAt: null,
+            updatedAt: now,
+          },
+          $push: {
+            history: {
+              action: 'reopened',
+              actorId: req.auth.user._id,
+              at: now,
+              reason,
+            },
+          },
+        },
+      );
+      if (!result.modifiedCount)
+        throw new HttpError(
+          409,
+          'Offboarding changed; refresh and retry.',
+          'CONFLICT',
+        );
+      if (client.status === 'ended')
+        await clients.updateOne(
+          { _id: client._id },
+          { $set: { status: 'active', updatedAt: now } },
+        );
+      await log(req, 'offboarding_reopened', client._id, {
+        offboardingId: record._id,
+        reason,
+      });
+      res.json(
+        publicRecord({
+          ...record,
+          status: 'in_progress',
+          completedAt: null,
+          cancelledAt: null,
+          updatedAt: now,
+        }),
+      );
+    },
+  );
   return router;
 }
 
