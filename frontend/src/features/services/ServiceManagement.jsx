@@ -891,17 +891,24 @@ function PlanDetails({ record, template, user, refresh, close }) {
           </div>
         </div>
       </Modal>
-      {editing && (
-        <PlanEditor
-          key={record.id}
-          heading="Edit service plan"
-          initial={record}
-          action={action}
-          versioned={!template}
-          save={save}
-          cancel={() => setEditing(false)}
-        />
-      )}
+      <Modal
+        title="Edit service plan"
+        open={editing}
+        onClose={() => setEditing(false)}
+        width="max-w-5xl"
+      >
+        {editing && (
+          <PlanEditor
+            key={record.id}
+            heading="Edit service plan"
+            initial={record}
+            action={action}
+            versioned={!template}
+            save={save}
+            cancel={() => setEditing(false)}
+          />
+        )}
+      </Modal>
     </div>
   );
 }
@@ -1055,10 +1062,11 @@ function PlanList({ user, template, recordId, select }) {
           />
         </div>
       )}
-      <SideDrawer
+      <Modal
         title={template ? 'New reusable service plan' : 'Assign service'}
         open={creating}
         onClose={cancel}
+        width="max-w-5xl"
       >
         {creating &&
           (template ? (
@@ -1086,7 +1094,7 @@ function PlanList({ user, template, recordId, select }) {
               cancel={cancel}
             />
           ))}
-      </SideDrawer>
+      </Modal>
       <LoadState
         resource={records}
         empty={

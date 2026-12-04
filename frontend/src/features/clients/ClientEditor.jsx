@@ -113,6 +113,7 @@ export function ClientEditor({
   const [draftError, setDraftError] = useState('');
   const [draftMessage, setDraftMessage] = useState('');
   const [formRevision, setFormRevision] = useState(0);
+  const [logoPreview, setLogoPreview] = useState(record?.logoUrl ?? '');
   const [setupOptions, setSetupOptions] = useState(null);
   const [setupSelections, setSetupSelections] = useState({
     serviceTemplateIds: [],
@@ -319,6 +320,7 @@ export function ClientEditor({
                 setContacts(people);
                 nextKey.current = people.length + 20;
                 setDraftRecord(selected.data);
+                setLogoPreview(selected.data.logoUrl ?? '');
                 setDraftId(selected.id);
                 setSetupSelections({
                   serviceTemplateIds: selected.setup?.serviceTemplateIds ?? [],
@@ -405,6 +407,8 @@ export function ClientEditor({
           onChange={() => {
             setDirty(true);
             onDirtyChange?.(true);
+            const logoInput = formRef.current?.elements.namedItem('logoUrl');
+            if (logoInput) setLogoPreview(logoInput.value);
             if (!record && stage < stages.length - 1) {
               setPossibleDuplicates(null);
               setDuplicateCheckError('');
@@ -513,6 +517,24 @@ export function ClientEditor({
         >
           <section className={stage === 0 ? 'grid gap-3' : 'hidden'}>
             <h3>Company information</h3>
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-page p-3">
+              <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-white text-xs font-semibold text-muted">
+                {logoPreview ? (
+                  <img
+                    src={logoPreview}
+                    alt="Company logo preview"
+                    className="size-full object-contain"
+                    referrerPolicy="no-referrer"
+                    onError={() => setLogoPreview('')}
+                  />
+                ) : (
+                  'Logo'
+                )}
+              </div>
+              <p className="m-0 text-sm text-text-secondary">
+                Preview the company logo using its secure image URL below.
+              </p>
+            </div>
             <FormFields
               fields={companyFields.map((item) => ({
                 ...item,

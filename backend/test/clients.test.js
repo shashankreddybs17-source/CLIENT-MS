@@ -404,6 +404,61 @@ it('returns scoped portfolio totals and creates an immutable-format client refer
   });
 });
 
+it('counts upcoming client renewals only within visible client scope', async () => {
+  const assigned = await create(admin, 'clients', {
+    name: 'Renewal in authorized scope',
+    status: 'active',
+  });
+  const outside = await create(admin, 'clients', {
+    name: 'Renewal outside authorized scope',
+    status: 'active',
+  });
+  await assign(contractViewerId, assigned.id);
+  const adminBefore = (await admin.get('/api/clients/portfolio').expect(200))
+    .body.upcomingRenewals;
+  const viewerBefore = (
+    await contractViewer.get('/api/clients/portfolio').expect(200)
+  ).body.upcomingRenewals;
+  const renewalDate = new Date(Date.now() + 30 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const contract = (clientId, title) => ({
+    _id: new ObjectId(),
+    clientId: new ObjectId(clientId),
+    title,
+    agreementStatus: 'active',
+    renewalDate,
+    archivedAt: null,
+  });
+  await db
+    .collection('clientContracts')
+    .insertMany([
+      contract(assigned.id, 'Authorized renewal'),
+      contract(outside.id, 'Unassigned renewal'),
+    ]);
+
+  await admin
+    .get('/api/clients/portfolio')
+    .expect(200)
+    .expect(({ body }) => expect(body.upcomingRenewals).toBe(adminBefore + 2));
+  await contractViewer
+    .get('/api/clients/portfolio')
+    .expect(200)
+    .expect(({ body }) => expect(body.upcomingRenewals).toBe(viewerBefore + 1));
+  await contractViewer
+    .get('/api/clients/directory?renewalDue=true')
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.items.map((item) => item.id)).toContain(assigned.id);
+      expect(body.items.map((item) => item.id)).not.toContain(outside.id);
+    });
+  await viewer.get('/api/clients/directory?renewalDue=true').expect(403);
+  await viewer
+    .get('/api/clients/portfolio')
+    .expect(200)
+    .expect(({ body }) => expect(body.upcomingRenewals).toBeNull());
+});
+
 it('stores a validated company logo URL and rejects an inverted health score range', async () => {
   const client = await create(admin, 'clients', {
     name: 'Logo Profile',
@@ -562,6 +617,43 @@ it('validates primary contact uniqueness and preserves expanded contact fields',
       },
     ],
   });
+});
+
+it('stores and scopes the client business brief', async () => {
+  const brief = {
+    objectives: 'Increase qualified organic leads.',
+    targetAudience: 'Small businesses in South India.',
+    competitors: ['Acme Digital', 'Northstar Studio'],
+    targetLocations: ['Bengaluru', 'Hyderabad'],
+    expectations: 'Monthly performance review and clear delivery updates.',
+    brandRequirements: 'Use approved logo and accessible color contrast.',
+  };
+  const client = await create(admin, 'clients', {
+    name: 'Business brief client',
+    businessBrief: brief,
+  });
+  await assign(editorId, client.id);
+  await editor
+    .get(clientPath(client.id))
+    .expect(200)
+    .expect(({ body }) => expect(body.businessBrief).toEqual(brief));
+  await write(editor.patch(clientPath(client.id)))
+    .send({ businessBrief: { ...brief, expectations: 'Quarterly review.' } })
+    .expect(200)
+    .expect(({ body }) =>
+      expect(body.businessBrief.expectations).toBe('Quarterly review.'),
+    );
+  await write(editor.patch(clientPath(client.id)))
+    .send({ businessBrief: { expectations: 'Monthly check-in.' } })
+    .expect(200)
+    .expect(({ body }) => {
+      expect(body.businessBrief.objectives).toBe(brief.objectives);
+      expect(body.businessBrief.expectations).toBe('Monthly check-in.');
+    });
+  await viewer.get(clientPath(client.id)).expect(403);
+  await write(editor.patch(clientPath(client.id)))
+    .send({ businessBrief: { ...brief, objectives: 'x'.repeat(4001) } })
+    .expect(400);
 });
 
 it('protects internal notes separately from profile view and edit rights', async () => {

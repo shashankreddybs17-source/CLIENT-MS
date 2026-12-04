@@ -427,7 +427,8 @@ export async function dashboardAnalytics(
       {
         ...active,
         ...((filters.clientId || filters.projectId) && {
-          _id: filters.clientId ?? projectClient?.clientId ?? { $exists: false },
+          _id: filters.clientId ??
+            projectClient?.clientId ?? { $exists: false },
         }),
         createdAt: { $gte: rangeStart, $lte: now },
       },

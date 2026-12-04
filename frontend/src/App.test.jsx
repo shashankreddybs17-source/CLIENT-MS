@@ -56,7 +56,9 @@ describe('admin panel authentication', () => {
     await user.type(screen.getByLabelText(/^Password$/), 'temporary-password');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     await screen.findByRole('heading', { name: 'Set a new password' });
-    expect(screen.queryByRole('navigation', { name: 'Main navigation' })).toBeNull();
+    expect(
+      screen.queryByRole('navigation', { name: 'Main navigation' }),
+    ).toBeNull();
     await user.type(
       screen.getByLabelText('Temporary password'),
       'temporary-password',
@@ -70,7 +72,9 @@ describe('admin panel authentication', () => {
       'new-long-password',
     );
     await user.click(screen.getByRole('button', { name: 'Update password' }));
-    const navigation = within(await screen.findByRole('navigation', { name: 'Main navigation' }));
+    const navigation = within(
+      await screen.findByRole('navigation', { name: 'Main navigation' }),
+    );
     expect(
       navigation.getByRole('link', { name: 'Dashboard' }),
     ).toBeInTheDocument();

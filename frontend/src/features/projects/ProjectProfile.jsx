@@ -12,7 +12,6 @@ import {
   Field,
   Input,
   Modal,
-  SideDrawer,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -187,10 +186,11 @@ function Overview({ project, user, archived, refresh, afterArchive, health }) {
       {can(user, 'projects', 'waiting.edit') && !archived && (
         <WaitingCard project={project} user={user} refresh={refresh} />
       )}
-      <SideDrawer
+      <Modal
         title="Edit project profile"
         open={editing && !archived}
         onClose={() => setEditing(false)}
+        width="max-w-4xl"
       >
         {editing && !archived && (
           <ProjectForm
@@ -202,7 +202,7 @@ function Overview({ project, user, archived, refresh, afterArchive, health }) {
             cancel={() => setEditing(false)}
           />
         )}
-      </SideDrawer>
+      </Modal>
       <Card className="grid gap-4">
         <h2>Milestone timeline</h2>
         {progress.total > 0 ? (

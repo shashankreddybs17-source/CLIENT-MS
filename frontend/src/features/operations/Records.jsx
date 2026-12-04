@@ -569,28 +569,24 @@ function RecordDetails({
           refresh={refresh}
         />
       )}
-      {editing && collection === 'tasks' && (
-        <RecordEditor
-          key={record.id + String(record.updatedAt)}
-          collection={collection}
-          scope={scope}
-          record={record}
-          user={user}
-          refresh={refresh}
-          close={() => setEditing(false)}
-        />
-      )}
-      {editing && collection !== 'tasks' && (
-        <RecordEditor
-          key={record.id + String(record.updatedAt)}
-          collection={collection}
-          scope={scope}
-          record={record}
-          user={user}
-          refresh={refresh}
-          close={() => setEditing(false)}
-        />
-      )}
+      <Modal
+        title={'Edit ' + preset.singular}
+        open={editing}
+        onClose={() => setEditing(false)}
+        width="max-w-4xl"
+      >
+        {editing && (
+          <RecordEditor
+            key={record.id + String(record.updatedAt)}
+            collection={collection}
+            scope={scope}
+            record={record}
+            user={user}
+            refresh={refresh}
+            close={() => setEditing(false)}
+          />
+        )}
+      </Modal>
       {Extras && <Extras record={record} user={user} refresh={refresh} />}
     </>
   );
@@ -1582,7 +1578,12 @@ export function Records({
         </div>
       </FilterToolbar>
       {creating && collection === 'tasks' && (
-        <SideDrawer title="New task" open onClose={() => setCreating(false)}>
+        <Modal
+          title="New task"
+          open
+          onClose={() => setCreating(false)}
+          width="max-w-4xl"
+        >
           {!fixedScope && (
             <ScopeSelect
               scopes={options}
@@ -1603,13 +1604,14 @@ export function Records({
               close={() => setCreating(false)}
             />
           )}
-        </SideDrawer>
+        </Modal>
       )}
       {creating && collection !== 'tasks' && (
-        <SideDrawer
+        <Modal
           title={'New ' + preset.singular}
           open
           onClose={() => setCreating(false)}
+          width="max-w-4xl"
         >
           {!fixedScope && (
             <ScopeSelect
@@ -1631,7 +1633,7 @@ export function Records({
               close={() => setCreating(false)}
             />
           )}
-        </SideDrawer>
+        </Modal>
       )}
       {collection === 'work' && (
         <Card title="Delivery pace" className="shadow-sm">

@@ -23,6 +23,5 @@ export function audit(
     ...(details && { details }),
     ip: request.ip ?? null,
     createdAt: new Date(),
-  });  
+  });
 }
- 

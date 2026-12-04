@@ -25,6 +25,14 @@ const contactRoles = z
   )
   .max(8)
   .default(['general']);
+const businessBrief = z.strictObject({
+  objectives: z.string().trim().max(4000).default(''),
+  targetAudience: z.string().trim().max(3000).default(''),
+  competitors: z.array(shortText).max(40).default([]),
+  targetLocations: z.array(shortText).max(40).default([]),
+  expectations: z.string().trim().max(4000).default(''),
+  brandRequirements: z.string().trim().max(4000).default(''),
+});
 const contacts = z
   .array(
     z.strictObject({
@@ -72,6 +80,7 @@ const fields = {
     .enum(['standard', 'high', 'strategic', 'vip'])
     .default('standard'),
   tags: z.array(shortText).max(50).default([]),
+  businessBrief: businessBrief.partial().optional(),
   contacts,
   email: contactEmail,
   phone: shortText,
@@ -129,6 +138,15 @@ export function clientProfile(record = {}) {
     socialUrls: record.socialUrls ?? {},
     priority: record.priority ?? 'standard',
     tags: record.tags ?? [],
+    businessBrief: {
+      objectives: '',
+      targetAudience: '',
+      competitors: [],
+      targetLocations: [],
+      expectations: '',
+      brandRequirements: '',
+      ...(record.businessBrief ?? {}),
+    },
     contacts: people,
     email,
     phone,
@@ -156,6 +174,9 @@ export function mergeClient(record, changes) {
   const next = {
     ...current,
     ...submitted,
+    businessBrief: submitted.businessBrief
+      ? { ...current.businessBrief, ...submitted.businessBrief }
+      : current.businessBrief,
     email: submitted.email ?? legacyEmail ?? current.email,
     phone: submitted.phone ?? contactPhone ?? current.phone,
   };

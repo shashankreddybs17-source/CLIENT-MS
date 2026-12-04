@@ -58,6 +58,7 @@ const directoryInput = z.strictObject({
   serviceId: objectId.optional(),
   unassigned: z.literal('true').optional(),
   onboarding: z.enum(['in_progress', 'complete']).optional(),
+  renewalDue: z.literal('true').optional(),
   startFrom: z.iso.date().optional(),
   startTo: z.iso.date().optional(),
   sort: z
@@ -369,6 +370,7 @@ export function clientRoutes(db) {
         serviceId,
         unassigned,
         onboarding,
+        renewalDue,
         startFrom,
         startTo,
         sort,
@@ -395,6 +397,27 @@ export function clientRoutes(db) {
           startTo,
         }),
       );
+      if (renewalDue) {
+        if (!grants(request.auth.role, module, 'contracts.view'))
+          await deny(db, request, module, 'contracts.view');
+        const candidates = await clients
+          .find(query, { projection: { _id: 1 } })
+          .toArray();
+        const candidateIds = candidates.map(({ _id }) => _id);
+        const today = new Date().toISOString().slice(0, 10);
+        const horizon = new Date(Date.now() + 90 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        const renewalClientIds = candidateIds.length
+          ? await db.collection('clientContracts').distinct('clientId', {
+              clientId: { $in: candidateIds },
+              archivedAt: null,
+              agreementStatus: 'active',
+              renewalDate: { $gte: today, $lte: horizon },
+            })
+          : [];
+        query = { $and: [query, { _id: { $in: renewalClientIds } }] };
+      }
       if (
         healthMin !== undefined &&
         healthMax !== undefined &&
@@ -727,13 +750,31 @@ export function clientRoutes(db) {
         atRisk = scores.filter(({ status }) => status === 'red').length;
         attention = scores.filter(({ status }) => status !== 'green').length;
       }
+      let upcomingRenewals = null;
+      if (
+        grants(request.auth.role, module, 'contracts.view') &&
+        clientIds.length
+      ) {
+        const today = new Date().toISOString().slice(0, 10);
+        const horizon = new Date(Date.now() + 90 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        upcomingRenewals = await db
+          .collection('clientContracts')
+          .countDocuments({
+            clientId: { $in: clientIds },
+            archivedAt: null,
+            agreementStatus: 'active',
+            renewalDate: { $gte: today, $lte: horizon },
+          });
+      }
       response.json({
         total,
         active: activeCount,
         onboarding: onboardingIds.length,
         atRisk,
         paused,
-        upcomingRenewals: null,
+        upcomingRenewals,
         unassigned,
         requiringAttention: attention,
         scope: request.auth.user.userType === 'admin' ? 'all' : 'assigned',

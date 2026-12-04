@@ -72,10 +72,10 @@ function GoalProgressChart({ goal }) {
               x2={width - 8}
               y1={y}
               y2={y}
-              stroke="#E2E8F0"
+              stroke="var(--color-border)"
               strokeDasharray="3 3"
             />
-            <text x="8" y={y - 2} fontSize="8" fill="#64748B">
+            <text x="8" y={y - 2} fontSize="8" fill="var(--color-muted)">
               {value}%
             </text>
           </g>
@@ -84,7 +84,7 @@ function GoalProgressChart({ goal }) {
       <polyline
         points={plot}
         fill="none"
-        stroke="#4F46E5"
+        stroke="var(--color-primary)"
         strokeWidth="2.5"
         strokeLinejoin="round"
         strokeLinecap="round"

@@ -7,7 +7,10 @@
     "backend"
   ],
   "scripts": {
-    "dev": "concurrently -n frontend,backend -c cyan,green \"npm run dev -w frontend\" \"npm run dev -w backend\"",
+    "dev": "node scripts/dev.js",
+    "dev:stop": "node scripts/dev.js --stop",
+    "dev:logs": "node scripts/dev-logs.js",
+    "dev:verbose": "node scripts/dev.js --verbose",
     "build": "npm run build -w frontend",
     "start": "npm run start -w backend",
     "lint": "npm run lint -w frontend && npm run lint -w backend",
@@ -16,7 +19,6 @@
     "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "concurrently": "^10.0.7",
     "prettier": "^3.10.1"
   }
 }

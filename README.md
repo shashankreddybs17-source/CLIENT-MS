@@ -12,11 +12,17 @@ Use Node.js 24 and MongoDB. Use your existing database service or start MongoDB 
 docker compose up -d mongo
 ```
 
-From the workspace root:
+From the workspace root, install dependencies and copy the backend environment template:
 
 ```powershell
-npm.cmd ci
+npm ci
 Copy-Item backend/.env.example backend/.env
+```
+
+If PowerShell blocks `npm`, run this once in PowerShell, then open a new terminal:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
 Set `MONGODB_URI` and `MONGODB_DATABASE` in `backend/.env` for your instance. Keep connection credentials private. The Compose service listens on loopback. Task recurrence and meeting reminders are processed by a MongoDB-backed scheduler. Reminder jobs have unique keys, atomic claims with expiring leases, bounded retries, and idempotent notification writes.
@@ -24,11 +30,22 @@ Set `MONGODB_URI` and `MONGODB_DATABASE` in `backend/.env` for your instance. Ke
 Set `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in your shell or temporarily in `backend/.env`. Use a unique temporary password with 12 to 128 characters, then run:
 
 ```powershell
-npm.cmd run setup:admin -w backend
-npm.cmd run dev
+npm run setup:admin -w backend
+npm run dev
 ```
 
-Remove the bootstrap password from your environment after setup. Open [the Admin Panel](http://localhost:5180) and sign in with the bootstrap account. Change the temporary password when prompted. On systems without Windows PowerShell's execution policy restriction, use `npm` in place of `npm.cmd`.
+Remove the bootstrap password from your environment after setup. Open [the Admin Panel](http://localhost:5180) and sign in with the bootstrap account. Change the temporary password when prompted.
+
+The root `npm run dev` command starts the frontend and backend in the current terminal. Server output is written to `.dev/frontend.log` and `.dev/backend.log`; the normal terminal output stays brief. Press Ctrl+C to stop both services. Use these commands to manage development:
+
+```powershell
+npm run dev
+npm run dev:stop
+npm run dev:logs
+npm run dev:verbose
+```
+
+If a previous instance started by this project is still running, the dev command stops it before starting fresh. It does not terminate unrelated programs that use ports 5180 or 5000. The workspace-specific commands `npm run dev -w frontend` and `npm run dev -w backend` remain available for running either service on its own.
 
 Add clients and projects in their respective directories. In **Team Management**, create a staff account, then select **Manage** to assign its role and access. In Project Management, staff need an assignment to both the project and its client. In **Settings**, edit the default Staff role or create additional staff roles.
 
@@ -132,9 +149,9 @@ Add clients and projects in their respective directories. In **Team Management**
 ## Checks
 
 ```powershell
-npm.cmd run lint
-npm.cmd test
-npm.cmd run build
+npm run lint
+npm test
+npm run build
 ```
 
 MongoDB integration tests use a disposable local process. The first test dependency installation may download a MongoDB binary.

@@ -34,7 +34,7 @@ import {
 export function Brand({ dark = false }) {
   return (
     <div
-      className={`flex items-center gap-3 font-bold leading-tight tracking-tight ${dark ? 'text-text-primary' : 'text-white'}`}
+      className={`flex items-center gap-3 font-display font-bold leading-tight tracking-tight ${dark ? 'text-text-primary' : 'text-white'}`}
     >
       <span
         className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-sm font-bold text-white"
@@ -288,7 +288,8 @@ export function Button({
                             : undefined;
   const variants = {
     primary: 'border-transparent bg-primary text-white hover:bg-primary-hover',
-    secondary: 'border-border bg-white text-text-primary hover:bg-slate-50',
+    secondary:
+      'border-transparent bg-accent text-sidebar-active-text hover:bg-accent-hover',
     danger: 'border-transparent bg-danger text-white hover:bg-red-700',
     ghost:
       'border-transparent bg-transparent text-text-secondary hover:bg-slate-100 hover:text-text-primary',
@@ -633,7 +634,14 @@ export function Textarea({ className = '', ...props }) {
   );
 }
 
-export function Modal({ title, open, onClose, children, footer }) {
+export function Modal({
+  title,
+  open,
+  onClose,
+  children,
+  footer,
+  width = 'max-w-2xl',
+}) {
   useEffect(() => {
     if (!open) return undefined;
     const closeOnEscape = (event) => {
@@ -653,11 +661,11 @@ export function Modal({ title, open, onClose, children, footer }) {
       <section
         aria-label={title}
         aria-modal="true"
-        className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl sm:p-6"
+        className={`flex max-h-[min(90dvh,56rem)] w-full ${width} flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl`}
         role="dialog"
       >
-        <header className="mb-5 flex items-start justify-between gap-4">
-          <h2 className="text-xl font-semibold">{title}</h2>
+        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border bg-white px-5 py-4 sm:px-6">
+          <h2 className="m-0 text-lg font-semibold sm:text-xl">{title}</h2>
           <Button
             aria-label="Close"
             icon={X}
@@ -667,9 +675,11 @@ export function Modal({ title, open, onClose, children, footer }) {
             className="min-h-9 px-2"
           />
         </header>
-        {children}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          {children}
+        </div>
         {footer && (
-          <footer className="mt-5 flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+          <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border bg-white px-5 py-3 sm:px-6">
             {footer}
           </footer>
         )}
@@ -869,7 +879,7 @@ export function StatCard({
 }) {
   const tones = {
     primary: 'bg-primary-soft text-primary',
-    teal: 'bg-teal-soft text-teal',
+    teal: 'bg-accent-soft text-sidebar-active-text',
     success: 'bg-success-soft text-success',
     warning: 'bg-warning-soft text-warning',
     info: 'bg-info-soft text-info',
@@ -889,7 +899,7 @@ export function StatCard({
             <Icon size={19} aria-hidden="true" />
           </span>
         </div>
-        <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-text-primary">
+        <p className="mt-2 font-sans text-3xl font-semibold tracking-tight tabular-nums text-text-primary">
           {value}
         </p>
         {note && <p className="mt-1 text-xs text-muted">{note}</p>}

@@ -831,11 +831,19 @@ it('paginates and searches the reusable service plan catalog', async () => {
     _id: new ObjectId(),
     name: `catalog-pagination-${String(index).padStart(2, '0')}`,
     description: '',
-    code: null,
     category: 'General',
     scope: '',
     exclusions: '',
-    deliverables: [],
+    deliverables: [
+      {
+        name: 'Monthly report',
+        frequency: 'monthly',
+        target: 1,
+        evidenceRequired: false,
+        approval: 'none',
+        rollover: 'lapse',
+      },
+    ],
     playbook: { checklist: [], acceptedEvidenceTypes: [], approval: 'none' },
     archivedAt: null,
     createdAt: now,
@@ -843,11 +851,10 @@ it('paginates and searches the reusable service plan catalog', async () => {
   }));
   await db.collection('serviceTemplates').insertMany(entries);
   try {
-    const first = await admin
-      .get(
-        '/api/service-templates?page=1&pageSize=20&search=catalog-pagination-',
-      )
-      .expect(200);
+    const first = await admin.get(
+      '/api/service-templates?page=1&pageSize=20&search=catalog-pagination-',
+    );
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
     expect(first.body.total).toBe(55);
     expect(first.body.items).toHaveLength(20);
     const last = await admin

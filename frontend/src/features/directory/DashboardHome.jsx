@@ -74,15 +74,15 @@ const analyticsLabels = {
   workCompletion: 'Work completion trends',
 };
 const chartColors = {
-  indigo: '#4F46E5',
-  teal: '#0D9488',
-  blue: '#2563EB',
-  green: '#059669',
-  amber: '#D97706',
-  red: '#DC2626',
-  purple: '#9333EA',
-  cyan: '#0891B2',
-  slate: '#64748B',
+  indigo: 'var(--color-primary)',
+  teal: 'var(--color-accent)',
+  blue: 'var(--color-info)',
+  green: 'var(--color-success)',
+  amber: 'var(--color-warning)',
+  red: 'var(--color-danger)',
+  purple: 'var(--color-secondary-plum)',
+  cyan: 'var(--color-info)',
+  slate: 'var(--color-muted)',
 };
 
 function formatNumber(value) {
@@ -308,13 +308,13 @@ function chartBase() {
   return {
     chart: {
       toolbar: { show: false },
-      fontFamily: 'Geist Variable, sans-serif',
+      fontFamily: 'var(--font-sans)',
       animations: { enabled: false },
     },
     dataLabels: { enabled: false },
     legend: { position: 'bottom', fontSize: '12px' },
     tooltip: { theme: 'light' },
-    grid: { borderColor: '#E2E8F0', strokeDashArray: 3 },
+    grid: { borderColor: 'var(--color-border)', strokeDashArray: 3 },
     yaxis: {
       min: 0,
       forceNiceScale: true,
@@ -1498,13 +1498,13 @@ export function DashboardHome({ user }) {
                         {
                           from: 0,
                           to: 0,
-                          color: '#F1F5F9',
+                          color: 'var(--color-page)',
                           name: 'No entries',
                         },
                         {
                           from: 1,
                           to: 2,
-                          color: '#A5B4FC',
+                          color: 'var(--color-primary-soft)',
                           name: '1â€“2 entries',
                         },
                         {

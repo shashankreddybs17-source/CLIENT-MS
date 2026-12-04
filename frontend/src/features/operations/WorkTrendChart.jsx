@@ -8,12 +8,12 @@ export default function WorkTrendChart({ points }) {
     chart: {
       toolbar: { show: false },
       zoom: { enabled: false },
-      fontFamily: 'Geist, sans-serif',
+      fontFamily: 'var(--font-sans)',
     },
-    colors: ['#94A3B8', '#0D9488'],
+    colors: ['var(--color-muted)', 'var(--color-primary)'],
     dataLabels: { enabled: false },
     stroke: { curve: 'smooth', width: 2 },
-    grid: { borderColor: '#E2E8F0', strokeDashArray: 4 },
+    grid: { borderColor: 'var(--color-border)', strokeDashArray: 4 },
     xaxis: {
       categories: points.map(({ date }) => date),
       labels: { rotate: -45, hideOverlappingLabels: true },

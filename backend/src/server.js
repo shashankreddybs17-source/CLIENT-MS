@@ -11,23 +11,40 @@ async function main() {
     await initializeDatabase(connection.db);
     const app = createApp({ db: connection.db, config });
     let stopJobs;
-    const server = app.listen(config.port, config.host, () => {
+    let stopping;
+    const server = app.listen(config.port, config.host);
+    server.once('listening', () => {
       stopJobs = startWorkspaceJobs(connection.db);
       console.log('API listening on http://' + config.host + ':' + config.port);
     });
-    server.once('error', async (error) => {
-      console.error('API failed to listen:', error.code);
-      await connection.close();
+    server.once('error', (error) => {
+      if (error.code === 'EADDRINUSE') {
+        console.error(
+          `API port ${config.port} is already in use. Stop the existing project server, then start the app from the project root with npm run dev.`,
+        );
+      } else {
+        console.error('API failed to listen:', error.code ?? error.name);
+      }
+      void shutdown();
       process.exitCode = 1;
     });
-    const shutdown = () =>
-      server.close(async () => {
-        try {
-          await stopJobs?.();
-        } finally {
-          await connection.close();
+    const shutdown = () => {
+      if (stopping) return stopping;
+      stopping = (async () => {
+        if (server.listening) {
+          await new Promise((resolve, reject) =>
+            server.close((error) => (error ? reject(error) : resolve())),
+          );
         }
+        await stopJobs?.();
+        await connection.close();
+      })();
+      stopping.catch((error) => {
+        console.error('API shutdown failed:', error.name);
+        process.exitCode = 1;
       });
+      return stopping;
+    };
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);
   } catch (error) {

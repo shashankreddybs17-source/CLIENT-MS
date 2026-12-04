@@ -9,7 +9,6 @@ import { useState } from 'react';
 import {
   EmptyState,
   Notice,
-  PageHeading,
   StatCard,
   Button,
   Table,
@@ -17,7 +16,6 @@ import {
   Badge,
   Card,
   Modal,
-  SideDrawer,
   Field,
   Input,
   Select,
@@ -135,6 +133,126 @@ function ClientOverviewMetrics({ client }) {
         <StatCard key={card.label} {...card} />
       ))}
     </section>
+  );
+}
+
+function ClientBusinessBrief({ client, user, refresh, archived }) {
+  const [editing, setEditing] = useState(false);
+  const action = useAction(refresh);
+  const brief = client.businessBrief ?? {};
+  const editable = !archived && can(user, 'clients', 'edit');
+  const lines = (values) => (values ?? []).join('\n');
+  const save = (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const list = (value) =>
+      String(value ?? '')
+        .split(/\r?\n/)
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+    const businessBrief = {
+      objectives: String(form.get('objectives') ?? ''),
+      targetAudience: String(form.get('targetAudience') ?? ''),
+      competitors: list(form.get('competitors')),
+      targetLocations: list(form.get('targetLocations')),
+      expectations: String(form.get('expectations') ?? ''),
+      brandRequirements: String(form.get('brandRequirements') ?? ''),
+    };
+    void action.run(
+      () => api.patch(`/clients/${client.id}`, { businessBrief }),
+      'Business brief saved.',
+      () => setEditing(false),
+    );
+  };
+  const entries = [
+    ['Objectives', brief.objectives],
+    ['Target audience', brief.targetAudience],
+    ['Competitors', brief.competitors?.join(', ')],
+    ['Target locations', brief.targetLocations?.join(', ')],
+    ['Expectations', brief.expectations],
+    ['Brand requirements', brief.brandRequirements],
+  ];
+  return (
+    <Card
+      title="Business brief"
+      action={
+        editable && (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setEditing((value) => !value)}
+          >
+            {editing ? 'Cancel' : 'Edit brief'}
+          </Button>
+        )
+      }
+      className="grid gap-4"
+    >
+      <Notice error={action.error} />
+      {action.message && <Notice>{action.message}</Notice>}
+      {editing ? (
+        <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+          <Field label="Objectives">
+            <Textarea
+              name="objectives"
+              maxLength={4000}
+              defaultValue={brief.objectives ?? ''}
+            />
+          </Field>
+          <Field label="Target audience">
+            <Textarea
+              name="targetAudience"
+              maxLength={3000}
+              defaultValue={brief.targetAudience ?? ''}
+            />
+          </Field>
+          <Field label="Competitors (one per line)">
+            <Textarea
+              name="competitors"
+              maxLength={5000}
+              defaultValue={lines(brief.competitors)}
+            />
+          </Field>
+          <Field label="Target locations (one per line)">
+            <Textarea
+              name="targetLocations"
+              maxLength={5000}
+              defaultValue={lines(brief.targetLocations)}
+            />
+          </Field>
+          <Field label="Expectations">
+            <Textarea
+              name="expectations"
+              maxLength={4000}
+              defaultValue={brief.expectations ?? ''}
+            />
+          </Field>
+          <Field label="Brand requirements">
+            <Textarea
+              name="brandRequirements"
+              maxLength={4000}
+              defaultValue={brief.brandRequirements ?? ''}
+            />
+          </Field>
+          <div className="sm:col-span-2">
+            <Button disabled={action.busy}>Save business brief</Button>
+          </div>
+        </form>
+      ) : (
+        <dl className="m-0 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {entries.map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-xs font-semibold uppercase tracking-wide text-muted">
+                {label}
+              </dt>
+              <dd className="mt-1 whitespace-pre-wrap break-words text-sm text-text-body">
+                {value || 'Not provided'}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Card>
   );
 }
 
@@ -328,10 +446,11 @@ function Overview({
         </dl>
       </Card>
       {editing && !archived && (
-        <SideDrawer
+        <Modal
           title="Edit client profile"
           open
           onClose={() => setEditing(false)}
+          width="max-w-5xl"
         >
           <ClientEditor
             key={client.id}
@@ -341,8 +460,14 @@ function Overview({
             save={save}
             cancel={() => setEditing(false)}
           />
-        </SideDrawer>
+        </Modal>
       )}
+      <ClientBusinessBrief
+        client={client}
+        user={user}
+        refresh={refresh}
+        archived={archived}
+      />
       <Card className="grid gap-4">
         <h2>Contact people</h2>
         {client.contacts?.length ? (
@@ -878,15 +1003,64 @@ export function ClientProfile({ user }) {
       )}
       {client && (
         <>
-          <PageHeading title={client.name} />
-          {client.logoUrl && (
-            <img
-              src={client.logoUrl}
-              alt={`${client.name} logo`}
-              className="mb-4 size-14 rounded-xl border border-border bg-white object-contain p-1.5"
-              referrerPolicy="no-referrer"
-            />
-          )}
+          <section className="mb-4 grid gap-4 rounded-2xl bg-plum p-5 text-white shadow-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+            <div className="flex min-w-0 items-center gap-4">
+              {client.logoUrl ? (
+                <img
+                  src={client.logoUrl}
+                  alt={`${client.name} logo`}
+                  className="size-16 shrink-0 rounded-xl border border-white/30 bg-white object-contain p-1.5"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="grid size-16 shrink-0 place-items-center rounded-xl bg-white/10 text-lg font-bold"
+                >
+                  {client.name.slice(0, 2).toUpperCase()}
+                </span>
+              )}
+              <div className="min-w-0">
+                <h1 className="m-0 truncate font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                  {client.name}
+                </h1>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-white/80">
+                  <span>{client.clientRef}</span>
+                  {client.industry && <span>· {client.industry}</span>}
+                  {client.startDate && <span>· Since {client.startDate}</span>}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+              <Badge
+                tone={
+                  archived
+                    ? 'neutral'
+                    : client.status === 'active'
+                      ? 'success'
+                      : client.status === 'paused'
+                        ? 'warning'
+                        : 'neutral'
+                }
+              >
+                {archived ? 'Archived' : humanize(client.status)}
+              </Badge>
+              <Badge
+                tone={
+                  ['vip', 'strategic'].includes(client.priority)
+                    ? 'warning'
+                    : 'neutral'
+                }
+              >
+                {humanize(client.priority || 'standard')} priority
+              </Badge>
+              {client.accountOwnerName && (
+                <span className="rounded-lg border border-white/20 px-3 py-1.5 text-sm">
+                  Owner · {client.accountOwnerName}
+                </span>
+              )}
+            </div>
+          </section>
           {!archived && <ClientHealthCard client={client} user={user} />}
           <Tabs
             label="Client profile sections"

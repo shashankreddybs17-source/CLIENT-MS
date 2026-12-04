@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CircleAlert,
   ClipboardList,
+  CalendarDays,
   PauseCircle,
   UserRoundX,
 } from 'lucide-react';
@@ -27,7 +28,7 @@ import {
   Badge,
   Card,
   Modal,
-  SideDrawer,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -107,10 +108,41 @@ function BulkHandover({ close }) {
 export function ClientDirectory({ user }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const preferenceKey = `client-directory:${user?.id ?? user?._id ?? 'staff'}`;
+  const [storedPreferences] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(preferenceKey) || '{}');
+    } catch {
+      return {};
+    }
+  });
   const [creating, setCreating] = useState(false);
   const [creatingDirty, setCreatingDirty] = useState(false);
   const [bulkHandover, setBulkHandover] = useState(false);
+  const [directoryRevision, setDirectoryRevision] = useState(0);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [density, setDensity] = useState('compact');
+  const defaultColumns = [
+    'clientRef',
+    'type',
+    'priority',
+    'industry',
+    'health',
+    'status',
+    'owner',
+    'services',
+    'projects',
+    'activity',
+  ];
+  const [visibleColumns, setVisibleColumns] = useState(
+    Array.isArray(storedPreferences.columns)
+      ? storedPreferences.columns
+      : defaultColumns,
+  );
+  const [savedViews, setSavedViews] = useState(
+    Array.isArray(storedPreferences.views) ? storedPreferences.views : [],
+  );
+  const [viewName, setViewName] = useState('');
   const page = directoryPage(params.get('page'));
   const search = params.get('search') ?? '';
   const status = ['all', ...clientStatuses, 'archived'].includes(
@@ -141,6 +173,7 @@ export function ClientDirectory({ user }) {
   )
     ? params.get('onboarding')
     : '';
+  const renewalDue = params.get('renewalDue') === 'true';
   const sortChoices = [
     'name',
     'created_newest',
@@ -171,9 +204,13 @@ export function ClientDirectory({ user }) {
     ...(startTo && { startTo }),
     ...(unassigned && { unassigned: 'true' }),
     ...(onboarding && { onboarding }),
+    ...(renewalDue && { renewalDue: 'true' }),
     ...(sort !== 'name' && { sort }),
   });
-  const directory = useResource('/clients/directory?' + query);
+  const directory = useResource(
+    '/clients/directory?' + query,
+    directoryRevision,
+  );
   const portfolio = useResource('/clients/portfolio');
   const renewals = useResource(
     can(user, 'clients', 'contracts.view')
@@ -181,6 +218,7 @@ export function ClientDirectory({ user }) {
       : null,
   );
   const action = useAction();
+  const bulkAction = useAction();
   const closeCreate = () => {
     if (
       creatingDirty &&
@@ -192,7 +230,20 @@ export function ClientDirectory({ user }) {
   };
   const { items, total, pageSize } = directory.data ?? {};
 
+  function persistDirectoryPreferences(next = {}) {
+    const value = {
+      columns: next.columns ?? visibleColumns,
+      views: next.views ?? savedViews,
+    };
+    try {
+      localStorage.setItem(preferenceKey, JSON.stringify(value));
+    } catch {
+      // Directory preferences remain usable for the current session.
+    }
+  }
+
   function change(options) {
+    setSelectedIds([]);
     const fields = {
       page,
       status,
@@ -212,6 +263,7 @@ export function ClientDirectory({ user }) {
       startTo,
       unassigned,
       onboarding,
+      renewalDue,
       sort,
       ...options,
     };
@@ -225,6 +277,7 @@ export function ClientDirectory({ user }) {
             !(key === 'health' && value === 'all') &&
             !(key === 'unassigned' && !value) &&
             !(key === 'onboarding' && !value) &&
+            !(key === 'renewalDue' && !value) &&
             !(key === 'sort' && value === 'name'),
         ),
       ),
@@ -250,6 +303,7 @@ export function ClientDirectory({ user }) {
       startTo: '',
       unassigned: false,
       onboarding: '',
+      renewalDue: false,
       sort: 'name',
       ...filter,
       page: 1,
@@ -258,7 +312,7 @@ export function ClientDirectory({ user }) {
 
   const summaryCards = [
     {
-      label: 'Current clients',
+      label: 'Total clients',
       value: portfolio.data?.total,
       icon: Building2,
       tone: 'text-primary bg-primary-soft',
@@ -303,6 +357,17 @@ export function ClientDirectory({ user }) {
       tone: 'text-warning bg-warning-soft',
       filter: { status: 'paused' },
     },
+    ...(can(user, 'clients', 'contracts.view')
+      ? [
+          {
+            label: 'Upcoming renewals',
+            value: portfolio.data?.upcomingRenewals,
+            icon: CalendarDays,
+            tone: 'text-secondary bg-primary-soft',
+            filter: { status: 'all', renewalDue: true },
+          },
+        ]
+      : []),
     {
       label: 'Unassigned',
       value: portfolio.data?.unassigned,
@@ -331,13 +396,21 @@ export function ClientDirectory({ user }) {
         action={
           <div className="flex gap-2">
             {can(user, 'clients', 'handover') && (
-              <Button
-                variant="secondary"
-                type="button"
-                onClick={() => setBulkHandover(true)}
-              >
-                Bulk handover
-              </Button>
+              <details className="relative">
+                <summary className="inline-flex min-h-10 cursor-pointer list-none items-center rounded-[10px] border border-border bg-white px-3.5 py-2 text-sm font-medium text-text-primary transition hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                  More actions
+                </summary>
+                <div className="absolute right-0 top-full z-30 mt-1 min-w-48 rounded-xl border border-border bg-white p-2 shadow-lg">
+                  <Button
+                    className="w-full justify-start"
+                    variant="quiet"
+                    type="button"
+                    onClick={() => setBulkHandover(true)}
+                  >
+                    Bulk handover
+                  </Button>
+                </div>
+              </details>
             )}
             {can(user, 'clients', 'create') && (
               <Button
@@ -353,30 +426,31 @@ export function ClientDirectory({ user }) {
       />
       <Notice error={portfolio.error} />
       <section
-        className="grid grid-cols-2 items-stretch gap-3 sm:grid-cols-3 xl:grid-cols-4"
+        className="grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8"
         aria-label="Client portfolio summary"
       >
         {summaryCards.map(({ label, value, icon: Icon, tone, filter }) => (
           <button
             key={label}
             type="button"
-            className="group flex min-h-[136px] h-full items-start justify-between gap-3 rounded-2xl border border-border bg-white p-4 text-left shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-primary/30 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:p-5"
+            className="group flex min-h-[96px] h-full items-center gap-2.5 rounded-2xl border border-border bg-white p-3 text-left shadow-[0_1px_3px_rgba(58,23,55,0.04)] transition hover:border-primary/30 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             onClick={() => applyPortfolioFilter(filter)}
             aria-label={`${label}: ${value ?? 'loading'}. Filter client directory.`}
             disabled={value === undefined || value === null}
           >
-            <span className="grid min-w-0 content-start gap-2">
-              <span className="min-h-10 text-sm font-medium leading-5 text-text-secondary">
+            <span
+              className={`grid size-9 shrink-0 place-items-center rounded-xl ${tone}`}
+              aria-hidden="true"
+            >
+              <Icon size={17} />
+            </span>
+            <span className="grid min-w-0 content-center gap-0.5">
+              <span className="text-xs font-medium leading-4 text-text-secondary">
                 {label}
               </span>
-              <span className="font-display text-2xl font-semibold text-text-primary">
+              <span className="font-sans text-xl font-semibold tabular-nums leading-6 text-text-primary">
                 {value ?? '—'}
               </span>
-            </span>
-            <span
-              className={`grid size-10 shrink-0 place-items-center rounded-xl ${tone}`}
-            >
-              <Icon size={18} aria-hidden="true" />
             </span>
           </button>
         ))}
@@ -423,6 +497,96 @@ export function ClientDirectory({ user }) {
           </div>
           <span className="text-xs text-muted">{total ?? '—'} results</span>
         </div>
+        <div className="mb-3 flex flex-wrap items-end gap-2">
+          <Field label="Saved view" className="min-w-48">
+            <Select
+              value=""
+              onChange={(event) => {
+                const view = savedViews.find(
+                  (item) => item.id === event.target.value,
+                );
+                if (view) setParams(view.filters);
+              }}
+            >
+              <option value="">Choose saved view</option>
+              {savedViews.map((view) => (
+                <option key={view.id} value={view.id}>
+                  {view.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Save current view" className="min-w-48">
+            <Input
+              value={viewName}
+              maxLength={60}
+              onChange={(event) => setViewName(event.target.value)}
+              placeholder="Name this view"
+            />
+          </Field>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!viewName.trim()}
+            onClick={() => {
+              const next = [
+                ...savedViews.filter((view) => view.name !== viewName.trim()),
+                {
+                  id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}`,
+                  name: viewName.trim(),
+                  filters: Object.fromEntries(
+                    [...params.entries()].filter(([key]) => key !== 'page'),
+                  ),
+                },
+              ];
+              setSavedViews(next);
+              persistDirectoryPreferences({ views: next });
+              setViewName('');
+            }}
+          >
+            Save view
+          </Button>
+          <details className="relative">
+            <summary className="inline-flex min-h-10 cursor-pointer list-none items-center rounded-[10px] border border-border bg-white px-3 text-sm font-medium text-text-primary">
+              Columns
+            </summary>
+            <fieldset className="absolute right-0 z-20 mt-1 grid min-w-48 gap-2 rounded-xl border border-border bg-white p-3 shadow-lg">
+              <legend className="px-1 text-xs font-semibold text-text-secondary">
+                Visible columns
+              </legend>
+              {[
+                ['clientRef', 'Client ID'],
+                ['type', 'Type'],
+                ['priority', 'Priority'],
+                ['industry', 'Industry'],
+                ['health', 'Health'],
+                ['status', 'Status'],
+                ['owner', 'Owner'],
+                ['services', 'Services'],
+                ['projects', 'Projects'],
+                ['activity', 'Last activity'],
+              ].map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={visibleColumns.includes(key)}
+                    disabled={
+                      key === 'health' && !can(user, 'clients', 'health.view')
+                    }
+                    onChange={(event) => {
+                      const next = event.target.checked
+                        ? [...visibleColumns, key]
+                        : visibleColumns.filter((column) => column !== key);
+                      setVisibleColumns(next);
+                      persistDirectoryPreferences({ columns: next });
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          </details>
+        </div>
         <div className="grid w-full grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
           <FilterSelect
             label="Client view"
@@ -431,15 +595,17 @@ export function ClientDirectory({ user }) {
                 ? 'unassigned'
                 : onboarding === 'in_progress'
                   ? 'onboarding'
-                  : status === 'paused'
-                    ? 'paused'
-                    : status === 'archived'
-                      ? 'archived'
-                      : health === 'red'
-                        ? 'at_risk'
-                        : ownerId === user?.id
-                          ? 'mine'
-                          : 'all'
+                  : renewalDue
+                    ? 'renewals'
+                    : status === 'paused'
+                      ? 'paused'
+                      : status === 'archived'
+                        ? 'archived'
+                        : health === 'red'
+                          ? 'at_risk'
+                          : ownerId === user?.id
+                            ? 'mine'
+                            : 'all'
             }
             onChange={(event) => {
               const selected = event.target.value;
@@ -450,6 +616,7 @@ export function ClientDirectory({ user }) {
                   ownerId: '',
                   unassigned: false,
                   onboarding: '',
+                  renewalDue: false,
                 },
                 mine: {
                   status: 'all',
@@ -457,6 +624,7 @@ export function ClientDirectory({ user }) {
                   ownerId: user?.id ?? '',
                   unassigned: false,
                   onboarding: '',
+                  renewalDue: false,
                 },
                 active: {
                   status: 'active',
@@ -464,6 +632,7 @@ export function ClientDirectory({ user }) {
                   ownerId: '',
                   unassigned: false,
                   onboarding: '',
+                  renewalDue: false,
                 },
                 onboarding: {
                   status: 'all',
@@ -471,6 +640,7 @@ export function ClientDirectory({ user }) {
                   ownerId: '',
                   unassigned: false,
                   onboarding: 'in_progress',
+                  renewalDue: false,
                 },
                 at_risk: {
                   status: 'all',
@@ -478,6 +648,7 @@ export function ClientDirectory({ user }) {
                   ownerId: '',
                   unassigned: false,
                   onboarding: '',
+                  renewalDue: false,
                 },
                 unassigned: {
                   status: 'all',
@@ -485,6 +656,7 @@ export function ClientDirectory({ user }) {
                   ownerId: '',
                   unassigned: true,
                   onboarding: '',
+                  renewalDue: false,
                 },
                 paused: {
                   status: 'paused',
@@ -492,6 +664,7 @@ export function ClientDirectory({ user }) {
                   ownerId: '',
                   unassigned: false,
                   onboarding: '',
+                  renewalDue: false,
                 },
                 archived: {
                   status: 'archived',
@@ -499,6 +672,15 @@ export function ClientDirectory({ user }) {
                   ownerId: '',
                   unassigned: false,
                   onboarding: '',
+                  renewalDue: false,
+                },
+                renewals: {
+                  status: 'all',
+                  health: 'all',
+                  ownerId: '',
+                  unassigned: false,
+                  onboarding: '',
+                  renewalDue: true,
                 },
               };
               change({
@@ -523,6 +705,9 @@ export function ClientDirectory({ user }) {
             <option value="mine">My clients</option>
             <option value="active">Active</option>
             <option value="onboarding">Onboarding</option>
+            {can(user, 'clients', 'contracts.view') && (
+              <option value="renewals">Upcoming renewals</option>
+            )}
             {can(user, 'clients', 'health.view') && (
               <option value="at_risk">At risk</option>
             )}
@@ -762,7 +947,8 @@ export function ClientDirectory({ user }) {
           startFrom ||
           startTo ||
           unassigned ||
-          onboarding) && (
+          onboarding ||
+          renewalDue) && (
           <Button
             type="button"
             variant="quiet"
@@ -786,6 +972,7 @@ export function ClientDirectory({ user }) {
                 startTo: '',
                 unassigned: false,
                 onboarding: '',
+                renewalDue: false,
                 sort: 'name',
                 page: 1,
               })
@@ -808,7 +995,8 @@ export function ClientDirectory({ user }) {
         serviceId ||
         teamMemberId ||
         startFrom ||
-        startTo) && (
+        startTo ||
+        renewalDue) && (
         <div className="flex flex-wrap gap-2">
           {status !== 'all' && (
             <FilterChip
@@ -923,6 +1111,13 @@ export function ClientDirectory({ user }) {
               onRemove={() => change({ startTo: '' })}
             />
           )}
+          {renewalDue && (
+            <FilterChip
+              label="Renewal"
+              value="Next 90 days"
+              onRemove={() => change({ renewalDue: false })}
+            />
+          )}
         </div>
       )}
       {unassigned && (
@@ -943,132 +1138,130 @@ export function ClientDirectory({ user }) {
           />
         </div>
       )}
-      {creating && (
-        <SideDrawer title="New client" open onClose={closeCreate}>
-          <ClientEditor
-            action={action}
-            allowNotes={can(user, 'clients', 'view_internal_notes')}
-            user={user}
-            onDirtyChange={setCreatingDirty}
-            save={(fields, draftId, setup = {}) =>
-              action.run(
-                async () => {
-                  const response = await api.post('/clients', fields);
-                  if (draftId)
-                    void api
-                      .delete('/clients/drafts/' + draftId)
-                      .catch(() => {});
-                  const setupFailures = [];
-                  const teamIds = new Set(
-                    [
-                      ...(setup.teamMemberIds ?? []),
-                      setup.accountOwnerId,
-                      setup.backupOwnerId,
-                    ].filter(Boolean),
-                  );
-                  for (const userId of teamIds) {
-                    try {
-                      await api.post(`/clients/${response.data.id}/team`, {
-                        userId,
-                      });
-                    } catch (error) {
-                      setupFailures.push({
-                        item: 'Client team',
-                        message:
-                          error.response?.data?.message ??
-                          'A selected team member could not be assigned.',
-                      });
-                    }
+      <Modal
+        title="New client"
+        open={creating}
+        onClose={closeCreate}
+        width="max-w-5xl"
+      >
+        <ClientEditor
+          action={action}
+          allowNotes={can(user, 'clients', 'view_internal_notes')}
+          user={user}
+          onDirtyChange={setCreatingDirty}
+          save={(fields, draftId, setup = {}) =>
+            action.run(
+              async () => {
+                const response = await api.post('/clients', fields);
+                if (draftId)
+                  void api.delete('/clients/drafts/' + draftId).catch(() => {});
+                const setupFailures = [];
+                const teamIds = new Set(
+                  [
+                    ...(setup.teamMemberIds ?? []),
+                    setup.accountOwnerId,
+                    setup.backupOwnerId,
+                  ].filter(Boolean),
+                );
+                for (const userId of teamIds) {
+                  try {
+                    await api.post(`/clients/${response.data.id}/team`, {
+                      userId,
+                    });
+                  } catch (error) {
+                    setupFailures.push({
+                      item: 'Client team',
+                      message:
+                        error.response?.data?.message ??
+                        'A selected team member could not be assigned.',
+                    });
                   }
-                  if (setup.accountOwnerId || setup.backupOwnerId) {
-                    try {
-                      await api.put(`/clients/${response.data.id}/owners`, {
-                        accountOwnerId: setup.accountOwnerId || null,
-                        backupOwnerId: setup.backupOwnerId || null,
-                      });
-                    } catch (error) {
-                      setupFailures.push({
-                        item: 'Account ownership',
-                        message:
-                          error.response?.data?.message ??
-                          'Account owners could not be saved.',
-                      });
-                    }
+                }
+                if (setup.accountOwnerId || setup.backupOwnerId) {
+                  try {
+                    await api.put(`/clients/${response.data.id}/owners`, {
+                      accountOwnerId: setup.accountOwnerId || null,
+                      backupOwnerId: setup.backupOwnerId || null,
+                    });
+                  } catch (error) {
+                    setupFailures.push({
+                      item: 'Account ownership',
+                      message:
+                        error.response?.data?.message ??
+                        'Account owners could not be saved.',
+                    });
                   }
-                  for (const templateId of setup.serviceTemplateIds ?? []) {
-                    try {
-                      await api.post('/services', {
-                        clientId: response.data.id,
-                        templateId,
-                      });
-                    } catch (error) {
-                      setupFailures.push({
-                        item: 'Service assignment',
-                        message:
-                          error.response?.data?.message ??
-                          'Service plan could not be assigned.',
-                      });
-                    }
+                }
+                for (const templateId of setup.serviceTemplateIds ?? []) {
+                  try {
+                    await api.post('/services', {
+                      clientId: response.data.id,
+                      templateId,
+                    });
+                  } catch (error) {
+                    setupFailures.push({
+                      item: 'Service assignment',
+                      message:
+                        error.response?.data?.message ??
+                        'Service plan could not be assigned.',
+                    });
                   }
-                  if (setup.onboardingTemplateId) {
-                    try {
+                }
+                if (setup.onboardingTemplateId) {
+                  try {
+                    await api.post(`/clients/${response.data.id}/onboarding`, {
+                      templateId: setup.onboardingTemplateId,
+                    });
+                  } catch (error) {
+                    setupFailures.push({
+                      item: 'Onboarding',
+                      message:
+                        error.response?.data?.message ??
+                        'Onboarding template could not be applied.',
+                    });
+                  }
+                }
+                if (setup.projectName?.trim()) {
+                  try {
+                    const project = await api.post('/projects', {
+                      clientId: response.data.id,
+                      name: setup.projectName.trim(),
+                      ...(setup.projectStartDate && {
+                        startsAt: setup.projectStartDate,
+                      }),
+                    });
+                    if (setup.projectTemplateId)
                       await api.post(
-                        `/clients/${response.data.id}/onboarding`,
-                        {
-                          templateId: setup.onboardingTemplateId,
-                        },
+                        `/projects/${project.data.id}/templates/${setup.projectTemplateId}/apply`,
+                        {},
                       );
-                    } catch (error) {
-                      setupFailures.push({
-                        item: 'Onboarding',
-                        message:
-                          error.response?.data?.message ??
-                          'Onboarding template could not be applied.',
-                      });
-                    }
+                  } catch (error) {
+                    setupFailures.push({
+                      item: 'Project setup',
+                      message:
+                        error.response?.data?.message ??
+                        'Project or project template could not be created.',
+                    });
                   }
-                  if (setup.projectName?.trim()) {
-                    try {
-                      const project = await api.post('/projects', {
-                        clientId: response.data.id,
-                        name: setup.projectName.trim(),
-                        ...(setup.projectStartDate && {
-                          startsAt: setup.projectStartDate,
-                        }),
-                      });
-                      if (setup.projectTemplateId)
-                        await api.post(
-                          `/projects/${project.data.id}/templates/${setup.projectTemplateId}/apply`,
-                          {},
-                        );
-                    } catch (error) {
-                      setupFailures.push({
-                        item: 'Project setup',
-                        message:
-                          error.response?.data?.message ??
-                          'Project or project template could not be created.',
-                      });
-                    }
-                  }
-                  return {
-                    ...response,
-                    data: { ...response.data, setupFailures },
-                  };
-                },
-                'Client created.',
-                ({ data }) =>
-                  navigate('/clients/' + data.id, {
-                    state: { setupFailures: data.setupFailures ?? [] },
-                  }),
-              )
-            }
-            cancel={() => {
-              setCreating(false);
-              setCreatingDirty(false);
-            }}
-          />
-        </SideDrawer>
-      )}
+                }
+                return {
+                  ...response,
+                  data: { ...response.data, setupFailures },
+                };
+              },
+              'Client created.',
+              ({ data }) =>
+                navigate('/clients/' + data.id, {
+                  state: { setupFailures: data.setupFailures ?? [] },
+                }),
+            )
+          }
+          cancel={() => {
+            setCreating(false);
+            setCreatingDirty(false);
+          }}
+        />
+      </Modal>
       <Notice error={directory.error} />
       {directory.pending && <Notice>Loading clients…</Notice>}
       {items?.length === 0 && (
@@ -1094,7 +1287,8 @@ export function ClientDirectory({ user }) {
               startFrom ||
               startTo ||
               unassigned ||
-              onboarding ? (
+              onboarding ||
+              renewalDue ? (
               <Button
                 type="button"
                 variant="secondary"
@@ -1117,6 +1311,7 @@ export function ClientDirectory({ user }) {
                     startTo: '',
                     unassigned: false,
                     onboarding: '',
+                    renewalDue: false,
                   })
                 }
               >
@@ -1133,25 +1328,102 @@ export function ClientDirectory({ user }) {
       {items?.length > 0 && (
         <Card
           title={`Clients · ${total}`}
-          action={<TableDensityToggle value={density} onChange={setDensity} />}
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              {can(user, 'clients', 'delete') && selectedIds.length > 0 && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled={bulkAction.busy}
+                  onClick={async () => {
+                    const confirmed = await requestConfirmation({
+                      title: 'Archive selected clients?',
+                      message: `${selectedIds.length} selected client(s) will be archived and can be restored later.`,
+                      confirmLabel: 'Archive clients',
+                    });
+                    if (!confirmed) return;
+                    void bulkAction.run(async () => {
+                      const results = await Promise.allSettled(
+                        selectedIds.map((clientId) =>
+                          api.delete(`/clients/${clientId}`),
+                        ),
+                      );
+                      const failed = results.filter(
+                        (result) => result.status === 'rejected',
+                      ).length;
+                      setSelectedIds([]);
+                      setDirectoryRevision((value) => value + 1);
+                      if (failed)
+                        throw new Error(
+                          `${failed} client archive action(s) were denied or failed.`,
+                        );
+                    }, 'Selected clients archived.');
+                  }}
+                >
+                  Archive selected ({selectedIds.length})
+                </Button>
+              )}
+              <TableDensityToggle value={density} onChange={setDensity} />
+            </div>
+          }
           className="shadow-sm"
         >
+          <Notice error={bulkAction.error}>{bulkAction.message}</Notice>
           <Table density={density}>
             <thead>
               <tr>
-                <th scope="col">Company</th>
-                <th scope="col">Client ID</th>
-                <th scope="col">Type</th>
-                <th scope="col">Priority</th>
-                <th scope="col">Industry</th>
-                {can(user, 'clients', 'health.view') && (
-                  <th scope="col">Health</th>
+                {can(user, 'clients', 'delete') && (
+                  <th scope="col">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all clients on this page"
+                      checked={
+                        items.some((item) => !item.archivedAt) &&
+                        items
+                          .filter((item) => !item.archivedAt)
+                          .every((item) => selectedIds.includes(item.id))
+                      }
+                      onChange={(event) =>
+                        setSelectedIds(
+                          event.target.checked
+                            ? items
+                                .filter((item) => !item.archivedAt)
+                                .map((item) => item.id)
+                            : [],
+                        )
+                      }
+                    />
+                  </th>
                 )}
-                <th scope="col">Status</th>
-                <th scope="col">Owner</th>
-                <th scope="col">Services</th>
-                <th scope="col">Projects</th>
-                <th scope="col">Last activity</th>
+                <th scope="col">Company</th>
+                {visibleColumns.includes('clientRef') && (
+                  <th scope="col">Client ID</th>
+                )}
+                {visibleColumns.includes('type') && <th scope="col">Type</th>}
+                {visibleColumns.includes('priority') && (
+                  <th scope="col">Priority</th>
+                )}
+                {visibleColumns.includes('industry') && (
+                  <th scope="col">Industry</th>
+                )}
+                {visibleColumns.includes('health') &&
+                  can(user, 'clients', 'health.view') && (
+                    <th scope="col">Health</th>
+                  )}
+                {visibleColumns.includes('status') && (
+                  <th scope="col">Status</th>
+                )}
+                {visibleColumns.includes('owner') && <th scope="col">Owner</th>}
+                {visibleColumns.includes('services') && (
+                  <th scope="col">Services</th>
+                )}
+                {visibleColumns.includes('projects') && (
+                  <th scope="col">Projects</th>
+                )}
+                {visibleColumns.includes('activity') && (
+                  <th scope="col">Last activity</th>
+                )}
+                <th scope="col">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -1182,6 +1454,24 @@ export function ClientDirectory({ user }) {
                     }
                   }}
                 >
+                  {can(user, 'clients', 'delete') && (
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${item.name}`}
+                        checked={selectedIds.includes(item.id)}
+                        disabled={Boolean(item.archivedAt)}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) =>
+                          setSelectedIds((current) =>
+                            event.target.checked
+                              ? [...new Set([...current, item.id])]
+                              : current.filter((id) => id !== item.id),
+                          )
+                        }
+                      />
+                    </td>
+                  )}
                   <td>
                     <Link
                       className="cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-primary underline underline-offset-4 hover:text-primary-hover"
@@ -1194,61 +1484,89 @@ export function ClientDirectory({ user }) {
                       {item.name}
                     </Link>
                   </td>
-                  <td>{item.clientRef}</td>
-                  <td>{humanize(item.clientType || 'business')}</td>
-                  <td>
-                    <Badge
-                      tone={
-                        item.priority === 'vip' || item.priority === 'strategic'
-                          ? 'warning'
-                          : 'neutral'
-                      }
-                    >
-                      {humanize(item.priority || 'standard')}
-                    </Badge>
-                  </td>
-                  <td>{item.industry || '—'}</td>
-                  {can(user, 'clients', 'health.view') && (
+                  {visibleColumns.includes('clientRef') && (
+                    <td>{item.clientRef}</td>
+                  )}
+                  {visibleColumns.includes('type') && (
+                    <td>{humanize(item.clientType || 'business')}</td>
+                  )}
+                  {visibleColumns.includes('priority') && (
                     <td>
-                      {item.health ? (
-                        <Badge
-                          tone={
-                            item.health.status === 'green'
+                      <Badge
+                        tone={
+                          item.priority === 'vip' ||
+                          item.priority === 'strategic'
+                            ? 'warning'
+                            : 'neutral'
+                        }
+                      >
+                        {humanize(item.priority || 'standard')}
+                      </Badge>
+                    </td>
+                  )}
+                  {visibleColumns.includes('industry') && (
+                    <td>{item.industry || '?'}</td>
+                  )}
+                  {visibleColumns.includes('health') &&
+                    can(user, 'clients', 'health.view') && (
+                      <td>
+                        {item.health ? (
+                          <Badge
+                            tone={
+                              item.health.status === 'green'
+                                ? 'success'
+                                : item.health.status === 'amber'
+                                  ? 'warning'
+                                  : 'danger'
+                            }
+                          >
+                            {item.health.score} · {humanize(item.health.status)}
+                          </Badge>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    )}
+                  {visibleColumns.includes('status') && (
+                    <td>
+                      <Badge
+                        tone={
+                          item.archivedAt
+                            ? 'neutral'
+                            : item.status === 'active'
                               ? 'success'
-                              : item.health.status === 'amber'
+                              : item.status === 'paused'
                                 ? 'warning'
-                                : 'danger'
-                          }
-                        >
-                          {item.health.score} · {humanize(item.health.status)}
-                        </Badge>
-                      ) : (
-                        '—'
-                      )}
+                                : 'neutral'
+                        }
+                      >
+                        {item.archivedAt ? 'Archived' : humanize(item.status)}
+                      </Badge>
+                    </td>
+                  )}
+                  {visibleColumns.includes('owner') && (
+                    <td>{item.ownerName || 'Unassigned'}</td>
+                  )}
+                  {visibleColumns.includes('services') && (
+                    <td>{item.serviceCount ?? 0}</td>
+                  )}
+                  {visibleColumns.includes('projects') && (
+                    <td>{item.projectCount ?? 0}</td>
+                  )}
+                  {visibleColumns.includes('activity') && (
+                    <td>
+                      {item.lastActivityAt
+                        ? new Date(item.lastActivityAt).toLocaleDateString()
+                        : '—'}
                     </td>
                   )}
                   <td>
-                    <Badge
-                      tone={
-                        item.archivedAt
-                          ? 'neutral'
-                          : item.status === 'active'
-                            ? 'success'
-                            : item.status === 'paused'
-                              ? 'warning'
-                              : 'neutral'
-                      }
+                    <Link
+                      className="font-medium text-primary underline underline-offset-2 hover:text-primary-hover"
+                      to={`/clients/${item.id}${item.archivedAt ? '?archived=true' : ''}`}
                     >
-                      {item.archivedAt ? 'Archived' : humanize(item.status)}
-                    </Badge>
-                  </td>
-                  <td>{item.ownerName || 'Unassigned'}</td>
-                  <td>{item.serviceCount ?? 0}</td>
-                  <td>{item.projectCount ?? 0}</td>
-                  <td>
-                    {item.lastActivityAt
-                      ? new Date(item.lastActivityAt).toLocaleDateString()
-                      : '—'}
+                      Open
+                    </Link>
                   </td>
                 </tr>
               ))}

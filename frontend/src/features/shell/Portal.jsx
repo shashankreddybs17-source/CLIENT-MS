@@ -372,7 +372,7 @@ export function Portal({ user, onSignOut, loadSession }) {
         {wideSidebar && (
           <button
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="flex h-9 w-9 shrink-0 self-center items-center justify-center rounded-lg text-sidebar-text transition-colors hover:bg-sidebar-active"
+            className="flex h-9 w-9 shrink-0 self-center items-center justify-center rounded-lg text-sidebar-text transition-colors hover:bg-sidebar-active hover:text-sidebar-active-text"
             onClick={() => setCollapsed((value) => !value)}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             type="button"
@@ -410,7 +410,7 @@ export function Portal({ user, onSignOut, loadSession }) {
                         title={navLabel}
                         aria-label={navLabel}
                         className={({ isActive }) =>
-                          `flex min-h-9 w-full items-center gap-2.5 rounded-lg border-l-[3px] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors duration-150 ${wideSidebar && !collapsed ? 'justify-start' : 'justify-center px-0'} ${isActive ? 'border-primary bg-sidebar-active text-white shadow-sm' : 'border-transparent text-sidebar-text hover:bg-sidebar-active'}`
+                          `flex min-h-9 w-full items-center gap-2.5 rounded-lg border-l-[3px] px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors duration-150 ${wideSidebar && !collapsed ? 'justify-start' : 'justify-center px-0'} ${isActive ? 'border-primary bg-sidebar-active text-sidebar-active-text shadow-sm' : 'border-transparent text-sidebar-text hover:bg-sidebar-active hover:text-sidebar-active-text'}`
                         }
                       >
                         <Icon

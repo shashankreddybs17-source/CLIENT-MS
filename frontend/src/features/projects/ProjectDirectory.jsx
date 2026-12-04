@@ -15,7 +15,6 @@ import {
   DebouncedSearch,
   FilterSelect,
   TableDensityToggle,
-  SideDrawer,
   Card,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
@@ -296,10 +295,11 @@ export function ProjectDirectory({ user }) {
           )}
         </div>
       )}
-      <SideDrawer
+      <Modal
         title="New project"
         open={creating}
         onClose={() => setCreating(false)}
+        width="max-w-4xl"
       >
         <ProjectForm
           action={action}
@@ -323,7 +323,7 @@ export function ProjectDirectory({ user }) {
           }
           cancel={() => setCreating(false)}
         />
-      </SideDrawer>
+      </Modal>
       <Modal
         title="Project templates"
         open={managingTemplates}
