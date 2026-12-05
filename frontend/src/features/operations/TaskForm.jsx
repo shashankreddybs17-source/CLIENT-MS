@@ -12,6 +12,7 @@ import {
   Select,
   Textarea,
   Input,
+  DropZone,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -96,6 +97,21 @@ export function TaskForm({
     event.preventDefault();
     setFollowupError('');
     const form = new FormData(event.currentTarget);
+    const startsAtValue = String(form.get('startsAt') ?? '');
+    const dueAtValue = String(form.get('dueAt') ?? '');
+    const estimateValue = String(form.get('estimateHours') ?? '');
+    if (
+      startsAtValue &&
+      dueAtValue &&
+      new Date(dueAtValue) < new Date(startsAtValue)
+    ) {
+      setFollowupError('Due date must be on or after the start date.');
+      return;
+    }
+    if (estimateValue && Number(estimateValue) <= 0) {
+      setFollowupError('Estimated hours must be greater than zero.');
+      return;
+    }
     const dateValue = (name) => {
       const value = String(form.get(name) ?? '');
       return value ? new Date(value).toISOString() : null;
@@ -215,8 +231,8 @@ export function TaskForm({
           <Field label="Task title">
             <Input name="name" required maxLength={120} autoFocus />
           </Field>
-          <Field label="Description">
-            <Textarea name="description" rows={3} maxLength={4000} />
+          <Field label="Description" required>
+            <Textarea name="description" rows={3} maxLength={4000} required />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
             {project ? (
@@ -445,43 +461,39 @@ export function TaskForm({
         </div>
 
         {allowAttachments && (
-          <Card
-            title="Attachments"
-            icon={Paperclip}
-            className="grid gap-3 p-4"
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => {
-              event.preventDefault();
-              setAttachments((current) => [
-                ...current,
-                ...Array.from(event.dataTransfer.files ?? []),
-              ]);
-            }}
-          >
-            <p className="m-0 text-sm text-text-secondary">
-              Drag and drop files here, or select them below.
-            </p>
-            <Field
-              label="Attach files"
-              hint="Private project files only. Maximum 8 MB per file."
-            >
-              <Input
-                type="file"
-                multiple
+          <Card title="Attachments" icon={Paperclip} className="grid gap-3 p-4">
+            <Field label="Attach files">
+              <DropZone
                 accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.docx,.xlsx,.pptx"
-                onChange={(event) =>
-                  setAttachments(Array.from(event.target.files ?? []))
+                maxFileSize={8 * 1024 * 1024}
+                maxFiles={10}
+                hint="Private task attachments · PDF, images, text and Office files · up to 8 MB each"
+                onFilesAccepted={(files) =>
+                  setAttachments((current) => [...current, ...files])
                 }
               />
             </Field>
             {attachments.length > 0 && (
-              <ul className="m-0 flex flex-wrap gap-2 p-0 text-sm">
-                {attachments.map((file) => (
+              <ul className="m-0 grid gap-1 p-0 text-sm">
+                {attachments.map((file, index) => (
                   <li
-                    className="rounded-lg bg-page px-2.5 py-1.5"
-                    key={`${file.name}-${file.lastModified}`}
+                    key={`${file.name}-${file.lastModified}-${index}`}
+                    className="flex items-center gap-2"
                   >
-                    {file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB
+                    <span className="min-w-0 flex-1 truncate">
+                      {file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      icon={Trash2}
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() =>
+                        setAttachments((current) =>
+                          current.filter((_, fileIndex) => fileIndex !== index),
+                        )
+                      }
+                    />
                   </li>
                 ))}
               </ul>

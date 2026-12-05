@@ -29,7 +29,7 @@ import {
   KpiCard,
   Notice,
   PageHeading,
-  Pagination,
+  DataTableFooter,
   SearchInput,
   SideDrawer,
   Skeleton,
@@ -911,33 +911,15 @@ export function TaskDirectory({ user, extras }) {
               })}
             </tbody>
           </Table>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="m-0 text-xs text-text-secondary">
-              Showing {(page - 1) * pageSize + 1}–
-              {Math.min(page * pageSize, total)} of {total} tasks
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 text-xs text-text-secondary">
-                Rows per page{' '}
-                <FilterSelect
-                  label="Rows per page"
-                  value={String(pageSize)}
-                  onChange={(event) => {
-                    changePageSize(Number(event.target.value));
-                  }}
-                >
-                  <option value="10">10</option>
-                  <option value="25">25</option>
-                  <option value="50">50</option>
-                </FilterSelect>
-              </label>
-              <TaskPagination
-                page={page}
-                pages={Math.max(1, Math.ceil(total / pageSize))}
-                onChange={changePage}
-              />
-            </div>
-          </div>
+          <DataTableFooter
+            total={total}
+            page={page}
+            pageSize={pageSize}
+            pageSizes={[10, 25, 50]}
+            onPageChange={changePage}
+            onPageSizeChange={changePageSize}
+            itemName="tasks"
+          />
         </Card>
       )}
       {!records.pending && tasks.length > 0 && view === 'board' && (
@@ -1033,7 +1015,13 @@ export function TaskDirectory({ user, extras }) {
       )}
       <Notice error={selected.error} />
       {taskId && selected.pending && (
-        <SideDrawer title="Loading task" open onClose={closeTask} trapFocus>
+        <SideDrawer
+          title="Loading task"
+          open
+          onClose={closeTask}
+          trapFocus
+          width="max-w-[520px]"
+        >
           <div role="status" className="grid gap-3">
             <Skeleton className="h-8 w-48" />
             <Skeleton className="h-24 w-full" />
@@ -1047,6 +1035,7 @@ export function TaskDirectory({ user, extras }) {
           open
           onClose={closeTask}
           trapFocus
+          width="max-w-[520px]"
         >
           <div className="grid gap-4">
             <Notice error={selected.error} />
@@ -1070,7 +1059,7 @@ export function TaskDirectory({ user, extras }) {
           title="Task details"
           open
           onClose={closeTask}
-          width="max-w-xl"
+          width="max-w-[520px]"
           trapFocus
         >
           <TaskDetailDrawer
