@@ -14,7 +14,7 @@ import {
   Modal,
   Input,
   Badge,
-  Pagination,
+  DataTableFooter,
   EmptyState,
   FilterToolbar,
   DebouncedSearch,
@@ -22,6 +22,7 @@ import {
   FilterSelect,
   TableDensityToggle,
   StatCard,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import {
   Activity,
@@ -356,10 +357,23 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
       : null,
   );
   const action = useAction(refresh);
+  const [validationError, setValidationError] = useState('');
 
   function assign(fields) {
     const form = document.getElementById('service-assignment-form');
+    if (!form?.checkValidity()) {
+      form?.reportValidity();
+      return;
+    }
     const values = new FormData(form);
+    const startsOn = String(values.get('startsOn') ?? '');
+    const renewalAt = String(values.get('renewalAt') ?? '');
+    if (renewalAt && startsOn && renewalAt <= startsOn) {
+      setValidationError('Renewal date must be after the service start date.');
+      form.elements.renewalAt.focus();
+      return;
+    }
+    setValidationError('');
     void action.run(
       () =>
         api.post('/services', {
@@ -416,6 +430,18 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
         onSubmit={(event) => {
           event.preventDefault();
           if (!plan) return;
+          const form = event.currentTarget;
+          const values = new FormData(form);
+          const startsOn = String(values.get('startsOn') ?? '');
+          const renewalAt = String(values.get('renewalAt') ?? '');
+          if (renewalAt && startsOn && renewalAt <= startsOn) {
+            setValidationError(
+              'Renewal date must be after the service start date.',
+            );
+            form.elements.renewalAt.focus();
+            return;
+          }
+          setValidationError('');
           assign({ templateId: plan.id });
         }}
       >
@@ -442,9 +468,9 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
                 ))}
               </Select>
             </Field>
-            <Field label="Account owner">
-              <Select name="ownerId" defaultValue="">
-                <option value="">Unassigned</option>
+            <Field label="Account owner" required>
+              <Select name="ownerId" defaultValue="" required>
+                <option value="">Choose an owner</option>
                 {(people.data?.people ?? []).map((person) => (
                   <option key={person.id} value={person.id}>
                     {person.name}
@@ -452,10 +478,11 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
                 ))}
               </Select>
             </Field>
-            <Field label="Delivery team">
+            <Field label="Delivery team" required>
               <Select
                 name="deliveryTeamIds"
                 multiple
+                required
                 aria-label="Delivery team"
                 className="min-h-24"
               >
@@ -486,8 +513,8 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
             <Field label="Automatic renewal">
               <Input name="autoRenewal" type="checkbox" />
             </Field>
-            <Field label="Priority">
-              <Select name="priority" defaultValue="normal">
+            <Field label="Priority" required>
+              <Select name="priority" defaultValue="normal" required>
                 {['low', 'normal', 'high', 'urgent'].map((value) => (
                   <option key={value} value={value}>
                     {humanize(value)}
@@ -495,11 +522,12 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
                 ))}
               </Select>
             </Field>
-            <Field label="Scope">
+            <Field label="Scope" required>
               <Textarea
                 name="scope"
                 rows={3}
                 maxLength={4000}
+                required
                 defaultValue={plan?.scope ?? ''}
                 onChange={(event) => {
                   const counter = document.getElementById(
@@ -518,7 +546,7 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
               <small>Internal notes · 0/4000</small>
             </Field>
           </div>
-          <Notice error={people.error || action.error} />
+          <Notice error={people.error || validationError || action.error} />
         </Card>
       </form>
       {plan ? (
@@ -1890,7 +1918,11 @@ function PlanList({
   const [status, setStatus] = useState('all');
   const [category, setCategory] = useState('all');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [density, setDensity] = useState('compact');
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkError, setBulkError] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
   const refresh = () => setRevision((value) => value + 1);
   const base = template ? '/service-templates' : '/services';
   const options = useResource(
@@ -1899,13 +1931,9 @@ function PlanList({
   const scopes = options.data?.scopes ?? [];
   const scope = scopes.find((item) => scopeKey(item) === filter);
   const listUrl = template
-    ? `${base}?${new URLSearchParams({ search, page: String(page), pageSize: '20' })}`
-    : `${urlWithScope(base, scope)}${urlWithScope(base, scope).includes('?') ? '&' : '?'}${new URLSearchParams({ search, status, category, archived: String(archived), page: String(page), pageSize: '20' })}`;
+    ? `${base}?${new URLSearchParams({ search, page: String(page), pageSize: String(pageSize) })}`
+    : `${urlWithScope(base, scope)}${urlWithScope(base, scope).includes('?') ? '&' : '?'}${new URLSearchParams({ search, status, category, archived: String(archived), page: String(page), pageSize: String(pageSize) })}`;
   const records = useResource(listUrl, revision);
-  const portfolio = useResource(
-    !template ? '/services/portfolio' : null,
-    revision,
-  );
   const selection = useResource(
     recordId
       ? base +
@@ -1935,14 +1963,43 @@ function PlanList({
     ? (records.data?.total ?? rows.length)
     : (records.data?.total ?? 0);
 
+  async function archiveSelected() {
+    if (!selectedIds.size || bulkBusy) return;
+    const confirmed = await requestConfirmation({
+      title:
+        selectedIds.size === 1
+          ? 'Archive service?'
+          : 'Archive selected services?',
+      message:
+        'Archived services remain available in the Archived view and keep their history.',
+      confirmLabel: 'Archive',
+      danger: true,
+    });
+    if (!confirmed) return;
+    setBulkBusy(true);
+    setBulkError('');
+    const results = await Promise.allSettled(
+      [...selectedIds].map((id) =>
+        api.delete(`/services/${encodeURIComponent(id)}`),
+      ),
+    );
+    const failures = results.filter(
+      (result) => result.status === 'rejected',
+    ).length;
+    setBulkBusy(false);
+    setSelectedIds(new Set());
+    refresh();
+    if (failures)
+      setBulkError(
+        `${failures} service${failures === 1 ? '' : 's'} could not be archived. Check access and retry.`,
+      );
+  }
+
   return (
     <>
       <div className={`grid gap-4 ${selection.data ? 'hidden' : ''}`}>
-        <Notice
-          error={
-            options.error || plans.error || selection.error || portfolio.error
-          }
-        />
+        <Notice error={options.error || plans.error || selection.error} />
+        <Notice error={bulkError} />
         <FilterToolbar>
           <div className="flex flex-wrap items-end gap-3">
             {!template && (
@@ -1953,6 +2010,8 @@ function PlanList({
                 label="Filter services by client or project"
                 onChange={(value) => {
                   setFilter(value);
+                  setPage(1);
+                  setSelectedIds(new Set());
                   select(null);
                 }}
               />
@@ -1963,6 +2022,7 @@ function PlanList({
               onSearch={(term) => {
                 setSearch(term);
                 setPage(1);
+                setSelectedIds(new Set());
               }}
               placeholder="Search plan name or code"
               className="max-w-sm"
@@ -1974,6 +2034,7 @@ function PlanList({
                 onChange={(event) => {
                   setStatus(event.target.value);
                   setPage(1);
+                  setSelectedIds(new Set());
                 }}
               >
                 <option value="all">All statuses</option>
@@ -1989,6 +2050,7 @@ function PlanList({
                 onChange={(event) => {
                   setCategory(event.target.value);
                   setPage(1);
+                  setSelectedIds(new Set());
                 }}
               >
                 <option value="all">All types</option>
@@ -2012,62 +2074,6 @@ function PlanList({
             )}
           </div>
         </FilterToolbar>
-        {!template && !archived && portfolio.data && (
-          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <StatCard
-              label="Service plans"
-              value={portfolio.data.servicePlans}
-              icon={Layers3}
-              tone="primary"
-            />
-            <StatCard
-              label="Active assignments"
-              value={portfolio.data.activeAssignments}
-              icon={Activity}
-              tone="success"
-            />
-            <StatCard
-              label="Clients receiving"
-              value={portfolio.data.clientsReceiving}
-              icon={Users}
-              tone="info"
-            />
-            <StatCard
-              label="Deliverables due · 7 days"
-              value={portfolio.data.deliverablesDue}
-              icon={CalendarDays}
-              tone="purple"
-            />
-            <StatCard
-              label="Completion"
-              value={
-                portfolio.data.completion == null
-                  ? '—'
-                  : `${portfolio.data.completion}%`
-              }
-              icon={ClipboardCheck}
-              tone="success"
-            />
-            <StatCard
-              label="Missed work items"
-              value={portfolio.data.missed}
-              icon={AlertTriangle}
-              tone="danger"
-            />
-            <StatCard
-              label="Open service risks"
-              value={portfolio.data.atRisk ?? '—'}
-              icon={AlertTriangle}
-              tone="warning"
-            />
-            <StatCard
-              label="Paused"
-              value={portfolio.data.paused}
-              icon={CirclePause}
-              tone="info"
-            />
-          </div>
-        )}
         {template && (
           <Modal
             title={template ? 'New reusable service plan' : 'Assign service'}
@@ -2135,14 +2141,58 @@ function PlanList({
             }
             className="shadow-sm"
           >
+            {!template && selectedIds.size > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-page/60 p-3">
+                <span className="mr-auto text-sm" aria-live="polite">
+                  {selectedIds.size} service{selectedIds.size === 1 ? '' : 's'}{' '}
+                  selected on this page
+                </span>
+                {can(user, 'services', 'delete') && !archived && (
+                  <Button
+                    variant="danger"
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={archiveSelected}
+                  >
+                    {bulkBusy ? 'Archiving…' : 'Archive selected'}
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                >
+                  Clear selection
+                </Button>
+              </div>
+            )}
             <Table density={density}>
               <thead>
                 <tr>
-                  {!template && (
-                    <th scope="col">
-                      <span className="sr-only">Select</span>
-                    </th>
-                  )}
+                  {!template &&
+                    can(user, 'services', 'delete') &&
+                    !archived && (
+                      <th scope="col">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all services on this page"
+                          checked={
+                            rows.length > 0 &&
+                            rows.every((item) => selectedIds.has(item.id))
+                          }
+                          onChange={(event) =>
+                            setSelectedIds((current) => {
+                              const next = new Set(current);
+                              for (const item of rows) {
+                                if (event.target.checked) next.add(item.id);
+                                else next.delete(item.id);
+                              }
+                              return next;
+                            })
+                          }
+                        />
+                      </th>
+                    )}
                   <th scope="col">
                     {template ? 'Plan' : 'Service assignment'}
                   </th>
@@ -2171,14 +2221,25 @@ function PlanList({
                       recordId === item.id ? 'bg-primary-soft' : undefined
                     }
                   >
-                    {!template && (
-                      <td>
-                        <input
-                          aria-label={'Select ' + item.name}
-                          type="checkbox"
-                        />
-                      </td>
-                    )}
+                    {!template &&
+                      can(user, 'services', 'delete') &&
+                      !archived && (
+                        <td>
+                          <input
+                            aria-label={'Select ' + item.name}
+                            type="checkbox"
+                            checked={selectedIds.has(item.id)}
+                            onChange={(event) =>
+                              setSelectedIds((current) => {
+                                const next = new Set(current);
+                                if (event.target.checked) next.add(item.id);
+                                else next.delete(item.id);
+                                return next;
+                              })
+                            }
+                          />
+                        </td>
+                      )}
                     <td>
                       <Button
                         variant="quiet"
@@ -2282,12 +2343,22 @@ function PlanList({
             </Table>
           </Card>
         )}
-        {totalRows > 0 && (
-          <Pagination
+        {records.data && (
+          <DataTableFooter
+            total={totalRows}
             page={records.data?.page ?? 1}
-            pages={Math.ceil(totalRows / (records.data?.pageSize ?? 20))}
-            onPageChange={setPage}
-            label="Service pages"
+            pageSize={records.data?.pageSize ?? pageSize}
+            pageSizes={[10, 20, 50]}
+            onPageChange={(value) => {
+              setSelectedIds(new Set());
+              setPage(value);
+            }}
+            onPageSizeChange={(value) => {
+              setSelectedIds(new Set());
+              setPageSize(value);
+              setPage(1);
+            }}
+            itemName={template ? 'plans' : 'services'}
           />
         )}
         {selection.pending && <Notice>Loading plan…</Notice>}
@@ -2374,12 +2445,7 @@ export function ServiceManagement({ user }) {
           onChange={changeTab}
         />
       )}
-      {[
-        'overview',
-        'assigned-services',
-        'service-catalog',
-        'archived',
-      ].includes(tab) ? (
+      {['assigned-services', 'service-catalog', 'archived'].includes(tab) ? (
         <PlanList
           key={String(template) + tab}
           user={user}
@@ -2391,20 +2457,147 @@ export function ServiceManagement({ user }) {
           setCreating={setCreating}
         />
       ) : (
-        <ServiceDataTab type={tab} />
+        <ServiceDataTab type={tab} onNavigate={changeTab} />
       )}
     </>
   );
 }
 
-function ServiceDataTab({ type }) {
+function ServiceDataTab({ type, onNavigate }) {
   const [revision, setRevision] = useState(0);
   const resource = useResource('/services/portfolio/schedule', revision);
-  const entries = resource.data ?? [];
+  const portfolio = useResource(
+    type === 'overview' ? '/services/portfolio' : null,
+    revision,
+  );
+  const entries = Array.isArray(resource.data) ? resource.data : [];
   const title =
-    type === 'performance' ? 'Delivery performance' : 'Delivery schedule';
+    type === 'overview'
+      ? 'Service delivery overview'
+      : type === 'performance'
+        ? 'Delivery performance'
+        : 'Delivery schedule';
+  const summary = entries.reduce(
+    (totals, entry) => ({
+      target: totals.target + (Number(entry.target) || 0),
+      delivered: totals.delivered + (Number(entry.delivered) || 0),
+      behind: totals.behind + (entry.paceStatus === 'behind' ? 1 : 0),
+    }),
+    { target: 0, delivered: 0, behind: 0 },
+  );
   return (
     <div className="grid gap-4 pt-4">
+      {type === 'overview' && (
+        <>
+          <Notice error={portfolio.error} />
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <StatCard
+              label="Service plans"
+              value={
+                portfolio.pending ? '…' : (portfolio.data?.servicePlans ?? 0)
+              }
+              icon={Layers3}
+              tone="primary"
+            />
+            <StatCard
+              label="Active assignments"
+              value={
+                portfolio.pending
+                  ? '…'
+                  : (portfolio.data?.activeAssignments ?? 0)
+              }
+              icon={Activity}
+              tone="success"
+            />
+            <StatCard
+              label="Clients receiving"
+              value={
+                portfolio.pending
+                  ? '…'
+                  : (portfolio.data?.clientsReceiving ?? 0)
+              }
+              icon={Users}
+              tone="info"
+            />
+            <StatCard
+              label="Deliverables due · 7 days"
+              value={
+                portfolio.pending ? '…' : (portfolio.data?.deliverablesDue ?? 0)
+              }
+              icon={CalendarDays}
+              tone="purple"
+            />
+            <StatCard
+              label="Completion"
+              value={
+                portfolio.pending
+                  ? '…'
+                  : portfolio.data?.completion == null
+                    ? '—'
+                    : `${portfolio.data.completion}%`
+              }
+              icon={ClipboardCheck}
+              tone="success"
+            />
+            <StatCard
+              label="Missed work items"
+              value={portfolio.pending ? '…' : (portfolio.data?.missed ?? 0)}
+              icon={AlertTriangle}
+              tone="danger"
+            />
+            <StatCard
+              label="Open service risks"
+              value={portfolio.pending ? '…' : (portfolio.data?.atRisk ?? '—')}
+              icon={AlertTriangle}
+              tone="warning"
+            />
+            <StatCard
+              label="Paused"
+              value={portfolio.pending ? '…' : (portfolio.data?.paused ?? 0)}
+              icon={CirclePause}
+              tone="info"
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <StatCard
+              label="Current period target"
+              value={resource.pending ? '…' : summary.target}
+              icon={CalendarDays}
+              tone="primary"
+            />
+            <StatCard
+              label="Delivered this period"
+              value={resource.pending ? '…' : summary.delivered}
+              icon={ClipboardCheck}
+              tone="success"
+            />
+            <StatCard
+              label="Behind schedule"
+              value={resource.pending ? '…' : summary.behind}
+              icon={AlertTriangle}
+              tone="warning"
+            />
+          </div>
+          <Card className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="m-0 text-base font-semibold">
+                Manage assigned services
+              </h2>
+              <p className="mb-0 mt-1 text-sm text-text-secondary">
+                Review assignments, owners, targets and current delivery from
+                one list.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              type="button"
+              onClick={() => onNavigate?.('assigned-services')}
+            >
+              View assigned services
+            </Button>
+          </Card>
+        </>
+      )}
       <Card
         title={title}
         action={
