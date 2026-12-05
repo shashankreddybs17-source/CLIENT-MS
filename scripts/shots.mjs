@@ -1,0 +1,129 @@
+import { chromium } from 'playwright';
+import { mkdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+
+const baseUrl = (process.env.SHOTS_BASE_URL || 'http://localhost:5180').replace(
+  /\/$/,
+  '',
+);
+const email = process.env.SHOTS_EMAIL;
+const password = process.env.SHOTS_PASSWORD;
+const outputRoot = resolve(
+  process.env.SHOTS_OUTPUT_DIR || 'docs/audit/screens',
+);
+
+if (!email || !password) {
+  process.stderr.write(
+    'Set SHOTS_EMAIL and SHOTS_PASSWORD to an Admin account before running npm run shots.\n',
+  );
+  process.exit(1);
+}
+
+const routes = [
+  ['dashboard', 'Dashboard', '/'],
+  ['calendar', 'Calendar', '/calendar'],
+  ['client-management', 'Client Management', '/clients'],
+  ['project-management', 'Project Management', '/projects'],
+  ['service-management', 'Service Management', '/services'],
+  ['task-management', 'Task Management', '/tasks'],
+  ['work-tracker', 'Work Tracker', '/work'],
+  ['approvals', 'Approvals', '/approvals'],
+  ['files', 'Files & Deliverables', '/files'],
+  ['documents', 'Documents', '/documents'],
+  ['reports', 'Reports & Analytics', '/reports'],
+  ['messages', 'Messages', '/messages'],
+  ['meetings', 'Meetings', '/meetings'],
+  ['requests', 'Requests & Support', '/requests'],
+  ['team', 'Team Management', '/team'],
+  ['settings', 'Settings', '/settings'],
+  ['audit-history', 'Audit history', '/settings?tab=audit'],
+];
+
+async function saveScreenshot(page, folder, filename) {
+  const directory = join(outputRoot, folder);
+  await mkdir(directory, { recursive: true });
+  await page.screenshot({
+    path: join(directory, filename),
+    animations: 'disabled',
+    caret: 'hide',
+  });
+}
+
+async function captureClientManagement(page) {
+  await page.goto(`${baseUrl}/clients?view=analytics`, {
+    waitUntil: 'domcontentloaded',
+  });
+  await page.waitForTimeout(300);
+  if (
+    await page
+      .getByRole('heading', { name: 'Portfolio Analytics' })
+      .isVisible()
+      .catch(() => false)
+  )
+    await saveScreenshot(page, 'client-management', 'portfolio-analytics.png');
+
+  await page.goto(`${baseUrl}/clients`, { waitUntil: 'domcontentloaded' });
+  const newClient = page.getByRole('button', { name: /new client/i });
+  if (await newClient.isVisible().catch(() => false)) {
+    await newClient.click();
+    await page.waitForTimeout(200);
+    await saveScreenshot(page, 'client-management', 'new-client-wizard.png');
+    await page.keyboard.press('Escape');
+  }
+
+  const firstClient = page.locator('a[href^="/clients/"]').first();
+  if (await firstClient.isVisible().catch(() => false)) {
+    await firstClient.click();
+    await page.waitForTimeout(300);
+    await saveScreenshot(page, 'client-management', 'client-360.png');
+  }
+}
+
+async function main() {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    page.setDefaultTimeout(15_000);
+    await page.goto(`${baseUrl}/login`, { waitUntil: 'domcontentloaded' });
+    if (
+      await page
+        .getByLabel('Email address')
+        .isVisible()
+        .catch(() => false)
+    ) {
+      await page.getByLabel('Email address').fill(email);
+      await page.getByLabel('Password').fill(password);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await page.waitForURL((url) => !url.pathname.endsWith('/login'));
+    }
+    if (/\/change-password\/?$/.test(new URL(page.url()).pathname))
+      throw new Error(
+        'The account requires a password change. Complete that once, then rerun the screenshot command.',
+      );
+
+    for (const [folder, title, route] of routes) {
+      await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+      await page
+        .getByRole('heading', { name: title, exact: false })
+        .first()
+        .waitFor({ state: 'visible', timeout: 8_000 })
+        .catch(() => undefined);
+      await page.evaluate(() => document.fonts?.ready);
+      await page.waitForTimeout(250);
+      await saveScreenshot(page, folder, 'screen.png');
+      if (folder === 'client-management') await captureClientManagement(page);
+      process.stdout.write(`Captured ${title}.\n`);
+    }
+    process.stdout.write(`Screenshots saved under ${outputRoot}.\n`);
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((error) => {
+  process.stderr.write(`Screenshot capture failed: ${error.message}\n`);
+  process.exitCode = 1;
+});

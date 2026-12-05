@@ -60,8 +60,8 @@ Add clients and projects in their respective directories. In **Team Management**
 
 ## Client Management
 
-- Search by company, contact, email, or industry. Use the status filter to switch between current and archived clients.
-- Client profiles have Overview, Services, Projects, Team, Documents, and Activity tabs. Documents is a placeholder. The Services and Projects tabs respect the permissions and assignments for those modules.
+- The directory uses backend counts and server-side search/filtering, saved views, configurable columns, permission-aware bulk actions, and pagination. Portfolio Analytics uses scoped API data and reports historical measures as unavailable when the backend has no stored history.
+- The five-step create flow covers Company, Contacts, Ownership, Services & Onboarding, and Review. Client 360 groups the existing client data into Overview, Company, Delivery, Operations, Relationship, Action Center, and Activity, including scoped services, projects, tasks, work, documents, meetings, requests, contracts, onboarding, assets, and health.
 - The **view internal notes** permission controls note access. Editing notes also requires **edit**. Notes are always internal.
 - Archiving preserves the profile and activity history and removes the client from active pickers. Archived names and email addresses remain reserved to prevent duplicate records.
 
@@ -159,3 +159,23 @@ npm run build
 MongoDB integration tests use a disposable local process. The first test dependency installation may download a MongoDB binary.
 
 Deploy the frontend and proxy `/api` to Express on the same HTTPS origin. Set `NODE_ENV=production` for secure cookies and set `CLIENT_URL` to that origin. If Express is behind a controlled HTTP proxy, configure `TRUST_PROXY_HOPS` to the exact number of trusted hops so the sign-in rate limiter and audit record the correct IP.
+
+## Demo data and UI screenshots
+
+Use a non-production MongoDB database and an existing active Admin account to seed clearly marked demo records. Running the command again updates those same records; the clean option deletes only records owned by this seed, including generated service schedules and tasks:
+
+```powershell
+npm run seed:demo -w backend
+npm run seed:demo -w backend -- --clean
+```
+
+For Admin Panel screenshots at 1440 × 900, start the app, then set `SHOTS_EMAIL` and `SHOTS_PASSWORD` in the current shell to an Admin account and run:
+
+```powershell
+npm exec -- playwright install chromium
+$env:SHOTS_EMAIL = "admin@example.com"
+$env:SHOTS_PASSWORD = "your-admin-password"
+npm run shots
+```
+
+The screenshots are saved under `docs/audit/screens/`. The command requires the frontend and backend to be running; it does not add or invent data.

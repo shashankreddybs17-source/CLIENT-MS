@@ -15,10 +15,12 @@
     "start": "npm run start -w backend",
     "lint": "npm run lint -w frontend && npm run lint -w backend",
     "test": "npm run test -w frontend && npm run test -w backend",
+    "shots": "node scripts/shots.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
+    "playwright": "^1.65.2",
     "prettier": "^3.10.1"
   }
 }
