@@ -1113,11 +1113,7 @@ export function ClientProfile({ user }) {
               </div>
             </details>
             {can(user, 'clients', 'handover') && (
-              <Button
-                variant="secondary"
-                className="!border-accent !bg-accent !text-text-primary"
-                onClick={() => setTab('team')}
-              >
+              <Button variant="accent" onClick={() => setTab('team')}>
                 Handover
               </Button>
             )}

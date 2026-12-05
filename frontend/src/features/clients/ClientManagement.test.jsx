@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import api from '../../api/client.js';
 import { ClientDirectory } from './ClientDirectory.jsx';
 import { ClientProfile } from './ClientProfile.jsx';
-import { ClientEditor } from './ClientEditor.jsx';
+import { ClientEditor, clientWizardStepSchemas } from './ClientEditor.jsx';
 import { ClientGoals } from './ClientGoals.jsx';
 
 vi.mock('../../api/client.js', () => ({
@@ -23,6 +23,63 @@ const viewer = { permissions: { clients: ['view'] } };
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => cleanup());
+
+it('validates the five client wizard stages before submission', () => {
+  expect(
+    clientWizardStepSchemas[0].safeParse({
+      name: '',
+      legalName: '',
+      industry: '',
+      subIndustry: '',
+      companySize: '',
+      clientType: 'business',
+      email: '',
+      phone: '',
+      phoneCountryCode: '',
+      website: '',
+      logoUrl: '',
+      timezone: '',
+      addressLine1: '',
+      addressLine2: '',
+      city: '',
+      state: '',
+      postalCode: '',
+      country: '',
+      address: '',
+      description: '',
+      preferredLanguage: '',
+      tags: [],
+    }).success,
+  ).toBe(false);
+  expect(clientWizardStepSchemas[1].safeParse({ contacts: [] }).success).toBe(
+    true,
+  );
+  expect(
+    clientWizardStepSchemas[1].safeParse({
+      contacts: [
+        { name: 'Primary', primary: true },
+        { name: 'Second primary', primary: true },
+      ],
+    }).success,
+  ).toBe(false);
+  expect(
+    clientWizardStepSchemas[2].safeParse({
+      status: 'active',
+      startDate: null,
+      priority: 'standard',
+    }).success,
+  ).toBe(true);
+  expect(
+    clientWizardStepSchemas[3].safeParse({
+      projectTemplateId: 'template-1',
+      projectName: '',
+      projectStartDate: '',
+    }).success,
+  ).toBe(false);
+  expect(
+    clientWizardStepSchemas[4].safeParse({ name: 'Northstar' }).success,
+  ).toBe(true);
+});
 
 it('updates the client directory on pagination, status filtering, and search', async () => {
   const user = userEvent.setup();
@@ -155,6 +212,8 @@ it('guides client creation through the staged profile flow and submits at review
   expect(
     screen.getByRole('heading', { name: 'Contacts and stakeholders' }),
   ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Add contact' }));
+  await user.type(screen.getByLabelText('Contact name'), 'Sam North');
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   expect(
     screen.getByRole('heading', { name: 'Ownership and classification' }),
@@ -167,7 +226,10 @@ it('guides client creation through the staged profile flow and submits at review
   expect(screen.getByText('Northstar Studio')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Create client' }));
   expect(save).toHaveBeenCalledWith(
-    expect.objectContaining({ name: 'Northstar Studio', contacts: [] }),
+    expect.objectContaining({
+      name: 'Northstar Studio',
+      contacts: [expect.objectContaining({ name: 'Sam North', primary: true })],
+    }),
     null,
     expect.objectContaining({ serviceTemplateIds: [] }),
   );
@@ -210,6 +272,8 @@ it('requires review of possible duplicate clients before creation', async () => 
   );
   await user.type(screen.getByLabelText('Company name'), 'Northstar Studio');
   await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(screen.getByRole('button', { name: 'Add contact' }));
+  await user.type(screen.getByLabelText('Contact name'), 'Sam North');
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -286,8 +350,11 @@ it('loads permission-approved service, onboarding, and project choices in the se
     />,
   );
   await user.type(screen.getByLabelText('Company name'), 'Setup Client');
-  for (let step = 0; step < 3; step++)
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(screen.getByRole('button', { name: 'Add contact' }));
+  await user.type(screen.getByLabelText('Contact name'), 'Ari Setup');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
   expect(
     await screen.findByLabelText('Optional service plans'),
   ).toBeInTheDocument();

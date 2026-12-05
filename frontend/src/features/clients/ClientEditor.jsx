@@ -1,5 +1,7 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
+import { z } from 'zod';
 import {
   Building2,
   ChevronDown,
@@ -9,12 +11,170 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import api from '../../api/client.js';
-import { Button, Card, Field, Input, Select } from '../../components/ui.jsx';
+import {
+  Button,
+  Card,
+  Field,
+  Input,
+  Select,
+  Stepper,
+  validateFormStep,
+} from '../../components/ui.jsx';
 import { can } from '../auth/access.js';
 import { field } from '../operations/definitions.js';
 import { ActionNotice, FormFields, formValues } from '../operations/shared.jsx';
 
 export const clientStatuses = ['active', 'paused', 'ended'];
+const clientIndustryOptions = [
+  'Information Technology (IT)',
+  'Marketing',
+  'Healthcare',
+  'Education',
+  'Retail',
+  'Finance',
+  'Manufacturing',
+  'Professional Services',
+  'Real Estate',
+  'Other',
+];
+const clientSubIndustryOptions = {
+  'Information Technology (IT)': [
+    'Software Development',
+    'IT Services',
+    'SaaS',
+    'Cybersecurity',
+    'Other',
+  ],
+  Marketing: ['Digital Marketing', 'Advertising', 'Public Relations', 'Other'],
+  Healthcare: ['Clinics', 'Medical Devices', 'Healthcare Services', 'Other'],
+  Education: ['Schools', 'Higher Education', 'eLearning', 'Other'],
+  Retail: ['eCommerce', 'Consumer Goods', 'Retail Services', 'Other'],
+  Finance: ['Banking', 'Insurance', 'Fintech', 'Other'],
+  Manufacturing: ['Industrial', 'Consumer Products', 'Other'],
+  'Professional Services': ['Consulting', 'Legal', 'Accounting', 'Other'],
+  'Real Estate': ['Residential', 'Commercial', 'Property Services', 'Other'],
+  Other: ['Other'],
+};
+const clientShortText = z.string().trim().max(120);
+const clientEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .pipe(z.email().or(z.literal('')));
+const clientWebLink = z
+  .string()
+  .trim()
+  .refine((value) => {
+    if (!value) return true;
+    try {
+      const url = new URL(value);
+      return (
+        ['https:', 'http:'].includes(url.protocol) && Boolean(url.hostname)
+      );
+    } catch {
+      return false;
+    }
+  });
+const contactRoles = [
+  'decision_maker',
+  'marketing',
+  'technical',
+  'approval',
+  'accounts',
+  'operations',
+  'escalation',
+  'general',
+];
+export const clientWizardStepSchemas = [
+  z.object({
+    name: z.string().trim().min(1).max(120),
+    legalName: clientShortText,
+    industry: clientShortText,
+    subIndustry: clientShortText,
+    companySize: z.enum(['solo', 'small', 'medium', 'large', 'enterprise', '']),
+    clientType: z.enum(['individual', 'business', 'enterprise']),
+    email: clientEmail,
+    phone: clientShortText,
+    phoneCountryCode: clientShortText,
+    website: clientWebLink,
+    logoUrl: clientWebLink,
+    timezone: clientShortText,
+    addressLine1: clientShortText,
+    addressLine2: clientShortText,
+    city: clientShortText,
+    state: clientShortText,
+    postalCode: clientShortText,
+    country: clientShortText,
+    address: z.string().trim().max(1000),
+    description: z.string().trim().max(4000),
+    preferredLanguage: clientShortText,
+    tags: z.array(clientShortText).max(50),
+  }),
+  z.object({
+    contacts: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1).max(120),
+          email: clientEmail.default(''),
+          phone: clientShortText.default(''),
+          whatsapp: clientShortText.default(''),
+          designation: clientShortText.default(''),
+          department: clientShortText.default(''),
+          roles: z.array(z.enum(contactRoles)).max(8).default(['general']),
+          primary: z.boolean().default(false),
+          preferredChannel: z
+            .enum(['email', 'phone', 'whatsapp', 'none'])
+            .default('none'),
+          notes: z.string().trim().max(2000).default(''),
+          status: z.enum(['active', 'inactive']).default('active'),
+        }),
+      )
+      .max(20)
+      .refine(
+        (people) => people.filter((person) => person.primary).length <= 1,
+        {
+          message: 'Choose no more than one primary contact.',
+          path: ['primary'],
+        },
+      ),
+  }),
+  z.object({
+    status: z.enum(clientStatuses),
+    startDate: z.iso.date().nullable(),
+    priority: z.enum(['standard', 'high', 'strategic', 'vip']),
+  }),
+  z
+    .object({
+      projectTemplateId: z.string(),
+      projectName: z.string().trim(),
+      projectStartDate: z.string(),
+    })
+    .superRefine((values, context) => {
+      if (values.projectTemplateId && !values.projectName)
+        context.addIssue({
+          code: 'custom',
+          path: ['projectName'],
+          message: 'Enter a project name when applying a project template.',
+        });
+      if (values.projectTemplateId && !values.projectStartDate)
+        context.addIssue({
+          code: 'custom',
+          path: ['projectStartDate'],
+          message: 'Choose a project start date before applying a template.',
+        });
+      if (
+        values.projectStartDate &&
+        !/^\d{4}-\d{2}-\d{2}$/.test(values.projectStartDate)
+      )
+        context.addIssue({
+          code: 'custom',
+          path: ['projectStartDate'],
+          message: 'Enter a valid date.',
+        });
+    }),
+  z.object({ name: z.string().trim().min(1).max(120) }),
+];
 const fields = [
   field('name', 'Company name', 'text', { required: true }),
   field('legalName', 'Legal company name'),
@@ -46,7 +206,9 @@ const fields = [
     required: true,
   }),
   field('tags', 'Tags (comma separated)', 'tags'),
-  field('timezone', 'Timezone'),
+  field('timezone', 'Timezone', 'text', {
+    initial: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '',
+  }),
   field('preferredLanguage', 'Preferred language'),
   field('addressLine1', 'Address line 1'),
   field('addressLine2', 'Address line 2'),
@@ -54,7 +216,7 @@ const fields = [
   field('state', 'State or region'),
   field('postalCode', 'Postal code'),
   field('country', 'Country'),
-  field('address', 'Address', 'textarea'),
+  field('address', 'Address', 'textarea', { maxLength: 1000 }),
 ];
 const personFields = [
   field('name', 'Contact name', 'text', { required: true }),
@@ -92,6 +254,17 @@ const prefixFields = (key, allowNotes) =>
   personFields
     .filter((item) => allowNotes || item.name !== 'notes')
     .map((item) => ({ ...item, name: key + '-' + item.name }));
+const withPlaceholders = (descriptors) =>
+  descriptors.map((descriptor) => ({
+    ...descriptor,
+    placeholder:
+      descriptor.placeholder ??
+      (['text', 'email', 'tel', 'url', 'textarea', 'tags'].includes(
+        descriptor.type,
+      )
+        ? `Enter ${descriptor.label.toLowerCase()}`
+        : undefined),
+  }));
 
 export function ClientEditor({
   record,
@@ -118,8 +291,18 @@ export function ClientEditor({
   const [draftRecord, setDraftRecord] = useState(null);
   const [draftId, setDraftId] = useState(null);
   const [draftOptions, setDraftOptions] = useState(null);
+  const [showDraftPicker, setShowDraftPicker] = useState(false);
   const [draftError, setDraftError] = useState('');
   const [draftMessage, setDraftMessage] = useState('');
+  const [stepErrors, setStepErrors] = useState({});
+  const [footerHost, setFooterHost] = useState(null);
+  const [fallbackFooter, setFallbackFooter] = useState(false);
+  const [selectedIndustry, setSelectedIndustry] = useState(
+    record?.industry ?? '',
+  );
+  const [selectedSubIndustry, setSelectedSubIndustry] = useState(
+    record?.subIndustry ?? '',
+  );
   const [formRevision, setFormRevision] = useState(0);
   const [logoPreview, setLogoPreview] = useState(record?.logoUrl ?? '');
   const [logoUrlVisible, setLogoUrlVisible] = useState(
@@ -214,6 +397,127 @@ export function ClientEditor({
     cancel();
   }
 
+  function collectValues(form) {
+    if (!form) return {};
+    const people = contacts.map(({ key }) =>
+      Object.fromEntries(
+        Object.entries(formValues(form, prefixFields(key, allowNotes))).map(
+          ([name, value]) => [name.slice(String(key).length + 1), value],
+        ),
+      ),
+    );
+    const values = {
+      ...formValues(form, [...fields, ...noteFields]),
+      contacts: people,
+    };
+    values.startDate = form.elements.namedItem('startDate')?.value || null;
+    return values;
+  }
+
+  function validateStage(
+    form = formRef.current,
+    validateAll = false,
+    shouldFocus = true,
+  ) {
+    const values = collectValues(form);
+    const stagesToCheck = validateAll ? [0, 1, 2, 3] : [stage];
+    for (const stageIndex of stagesToCheck) {
+      const input =
+        stageIndex === 1
+          ? { contacts: values.contacts }
+          : stageIndex === 2
+            ? {
+                status: values.status,
+                startDate: values.startDate,
+                priority: values.priority,
+              }
+            : stageIndex === 3
+              ? setupSelections
+              : values;
+      const result = validateFormStep(
+        clientWizardStepSchemas[stageIndex],
+        input,
+        {
+          focus: false,
+        },
+      );
+      if (result.valid) continue;
+      const errors = {};
+      for (const issue of result.issues) {
+        if (stageIndex === 1 && issue.path[0] === 'contacts') {
+          const contactIndex = Number(issue.path[1]);
+          const contactKey = contacts[contactIndex]?.key;
+          if (contactKey && issue.path[2])
+            errors[`${contactKey}-${String(issue.path[2])}`] = issue.message;
+          else errors._form = issue.message;
+        } else {
+          errors[String(issue.path[0] ?? '_form')] ??= issue.message;
+        }
+      }
+      setStage(stageIndex);
+      setStepErrors(errors);
+      setDraftError('Please correct the highlighted fields to continue.');
+      const firstField = Object.keys(errors).find((name) => name !== '_form');
+      if (shouldFocus && firstField) {
+        const target = form?.elements?.namedItem(firstField);
+        target?.focus?.();
+        target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      }
+      return false;
+    }
+    setStepErrors({});
+    setDraftError('');
+    return true;
+  }
+
+  useEffect(() => {
+    if (record) return;
+    const externalFooter = document.getElementById('client-editor-footer');
+    setFooterHost(
+      externalFooter ??
+        document.getElementById('client-editor-footer-fallback'),
+    );
+    setFallbackFooter(!externalFooter);
+  }, [record]);
+
+  useEffect(() => {
+    if (record) return undefined;
+    let active = true;
+    void (async () => {
+      try {
+        const response = await api.get('/clients/drafts');
+        if (active)
+          setDraftOptions(Array.isArray(response.data) ? response.data : []);
+      } catch {
+        if (active) setDraftOptions([]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [record]);
+
+  useEffect(() => {
+    if (record || !action.error) return;
+    const match = /^([\w.]+):\s*(.+)$/.exec(action.error);
+    if (!match) return;
+    const [, path, message] = match;
+    const contactMatch = /^contacts\.(\d+)\.(\w+)$/.exec(path);
+    const fieldName = contactMatch
+      ? `${contacts[Number(contactMatch[1])]?.key}-${contactMatch[2]}`
+      : path;
+    const errorStage = contactMatch
+      ? 1
+      : ['status', 'startDate', 'priority'].includes(path)
+        ? 2
+        : ['projectName', 'projectStartDate'].includes(path)
+          ? 3
+          : 0;
+    setStage(errorStage);
+    setStepErrors({ [fieldName]: message });
+    setDraftError('Please correct the highlighted field.');
+  }, [action.error, contacts, record]);
+
   const contactSection = (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -226,7 +530,10 @@ export function ClientEditor({
           disabled={contacts.length >= 20}
           onClick={() => {
             const key = nextKey.current++;
-            setContacts((current) => [...current, { key, person: {} }]);
+            setContacts((current) => [
+              ...current,
+              { key, person: { primary: current.length === 0 } },
+            ]);
             setDirty(true);
             onDirtyChange?.(true);
           }}
@@ -244,13 +551,14 @@ export function ClientEditor({
         >
           <legend>{'Contact ' + (index + 1)}</legend>
           <FormFields
-            fields={prefixFields(key, allowNotes)}
+            fields={withPlaceholders(prefixFields(key, allowNotes))}
             record={Object.fromEntries(
               Object.entries(person).map(([name, value]) => [
                 key + '-' + name,
                 value,
               ]),
             )}
+            errors={stepErrors}
           />
           <div>
             <Button
@@ -286,6 +594,23 @@ export function ClientEditor({
         'timezone',
       ].includes(item.name),
     );
+    const companyProfileFields = companyFields.filter(
+      (item) => !['industry', 'subIndustry'].includes(item.name),
+    );
+    const industryOptions = [...clientIndustryOptions];
+    if (
+      draftRecord?.industry &&
+      !industryOptions.includes(draftRecord.industry)
+    )
+      industryOptions.unshift(draftRecord.industry);
+    const subIndustryOptions = [
+      ...(clientSubIndustryOptions[selectedIndustry] ?? ['Other']),
+    ];
+    if (
+      draftRecord?.subIndustry &&
+      !subIndustryOptions.includes(draftRecord.subIndustry)
+    )
+      subIndustryOptions.unshift(draftRecord.subIndustry);
     const addressFields = fields.filter((item) =>
       [
         'addressLine1',
@@ -305,26 +630,25 @@ export function ClientEditor({
     );
     return (
       <div className="grid gap-5">
+        <div
+          id="client-editor-footer-fallback"
+          className={
+            fallbackFooter
+              ? 'rounded-xl border-t border-border bg-white px-2 py-2'
+              : 'hidden'
+          }
+        />
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={async () => {
-              setDraftError('');
-              try {
-                const response = await api.get('/clients/drafts');
-                setDraftOptions(response.data);
-              } catch (error) {
-                setDraftError(
-                  error.response?.data?.message ??
-                    'Saved drafts could not be loaded.',
-                );
-              }
-            }}
-          >
-            Load saved draft
-          </Button>
           {draftOptions?.length > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowDraftPicker((visible) => !visible)}
+            >
+              {showDraftPicker ? 'Hide saved drafts' : 'Load saved draft'}
+            </Button>
+          )}
+          {showDraftPicker && draftOptions?.length > 0 && (
             <Select
               aria-label="Saved client drafts"
               className="min-h-9 max-w-64 text-sm"
@@ -340,6 +664,8 @@ export function ClientEditor({
                 setContacts(people);
                 nextKey.current = people.length + 20;
                 setDraftRecord(selected.data);
+                setSelectedIndustry(selected.data.industry ?? '');
+                setSelectedSubIndustry(selected.data.subIndustry ?? '');
                 setLogoPreview(selected.data.logoUrl ?? '');
                 setLogoUrlVisible(Boolean(selected.data.logoUrl));
                 setDraftId(selected.id);
@@ -355,6 +681,7 @@ export function ClientEditor({
                   projectStartDate: selected.setup?.projectStartDate ?? '',
                 });
                 setReview(selected.data);
+                setShowDraftPicker(false);
                 setFormRevision((current) => current + 1);
                 changeStage(0);
               }}
@@ -374,6 +701,8 @@ export function ClientEditor({
               variant="quiet"
               onClick={() => {
                 setDraftRecord(null);
+                setSelectedIndustry('');
+                setSelectedSubIndustry('');
                 setDraftId(null);
                 setContacts([]);
                 setSetupSelections({
@@ -399,91 +728,56 @@ export function ClientEditor({
             {draftError}
           </p>
         )}
-        <ol
-          aria-label="Client creation steps"
-          className="grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-5 sm:gap-0"
-        >
-          {stages.map((label, index) => (
-            <li key={label} className="relative min-w-0 sm:px-2">
-              <button
-                aria-current={stage === index ? 'step' : undefined}
-                disabled={index > stage}
-                className={`relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-lg border px-2.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary sm:justify-center sm:px-2 ${stage === index ? 'border-primary bg-primary-soft text-primary' : index < stage ? 'border-primary/30 bg-white text-text-primary hover:bg-primary-soft' : 'border-border bg-white text-text-secondary'}`}
-                onClick={() => index < stage && changeStage(index)}
-                type="button"
-              >
-                <span
-                  className={`grid size-6 shrink-0 place-items-center rounded-full text-[11px] ${stage === index ? 'bg-primary text-white' : index < stage ? 'bg-primary text-white' : 'bg-page text-text-secondary'}`}
-                >
-                  {index + 1}
-                </span>
-                <span className="truncate">{label}</span>
-              </button>
-              {index < stages.length - 1 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute left-[calc(50%+1.25rem)] right-[-0.5rem] top-[1.35rem] hidden h-px bg-border sm:block"
-                />
-              )}
-            </li>
-          ))}
-        </ol>
+        <Stepper
+          steps={stages}
+          value={stage}
+          onChange={changeStage}
+          invalidSteps={Object.keys(stepErrors).length ? [stage] : []}
+          label="Client creation steps"
+        />
         <form
+          id="client-create-form"
           key={formRevision}
           ref={formRef}
           className="grid gap-4"
           noValidate
-          onChange={() => {
+          onChange={(event) => {
             setDirty(true);
             onDirtyChange?.(true);
+            if (
+              event.target.name?.endsWith('-primary') &&
+              event.target.checked
+            ) {
+              for (const { key } of contacts) {
+                if (String(key) === event.target.name.slice(0, -8)) continue;
+                const primaryInput = formRef.current?.elements.namedItem(
+                  `${key}-primary`,
+                );
+                if (primaryInput) primaryInput.checked = false;
+              }
+            }
             const logoInput = formRef.current?.elements.namedItem('logoUrl');
             if (logoInput) setLogoPreview(logoInput.value);
+            if (Object.keys(stepErrors).length)
+              validateStage(event.currentTarget, false, false);
             if (!record && stage < stages.length - 1) {
               setPossibleDuplicates(null);
               setDuplicateCheckError('');
               setDuplicateAcknowledged(false);
             }
           }}
+          onBlur={(event) => {
+            if (event.target.name)
+              validateStage(event.currentTarget, false, false);
+          }}
           onSubmit={async (event) => {
             event.preventDefault();
             const form = event.currentTarget;
-            const people = contacts.map(({ key }) =>
-              Object.fromEntries(
-                Object.entries(
-                  formValues(form, prefixFields(key, allowNotes)),
-                ).map(([name, value]) => [
-                  name.slice(String(key).length + 1),
-                  value,
-                ]),
-              ),
-            );
-            const values = {
-              ...formValues(form, [...fields, ...noteFields]),
-              contacts: people,
-            };
+            const values = collectValues(form);
             setDraftRecord(values);
             setReview(values);
             if (stage < stages.length - 1) {
-              if (stage === 0 && !String(values.name ?? '').trim()) {
-                form.querySelector('[name="name"]')?.focus();
-                return;
-              }
-              if (stage === 1) {
-                const emptyContact = contacts.find(
-                  ({ key }) =>
-                    !String(
-                      form.elements.namedItem(key + '-name')?.value ?? '',
-                    ).trim(),
-                );
-                if (emptyContact) {
-                  form.elements.namedItem(emptyContact.key + '-name')?.focus();
-                  setDraftError(
-                    'Add a name for each contact or remove the empty contact.',
-                  );
-                  return;
-                }
-              }
-              setDraftError('');
+              if (!validateStage(form)) return;
               if (stage === 3 && !record) {
                 setDuplicateCheckError('');
                 setDuplicateAcknowledged(false);
@@ -491,7 +785,7 @@ export function ClientEditor({
                 try {
                   const emails = [
                     values.email,
-                    ...people.map(({ email }) => email),
+                    ...values.contacts.map(({ email }) => email),
                   ].filter(Boolean);
                   const result = await api.post('/clients/duplicate-check', {
                     name: values.name,
@@ -541,6 +835,7 @@ export function ClientEditor({
               changeStage(3);
               return;
             }
+            if (!validateStage(form, true)) return;
             save(values, draftId, setupSelections);
           }}
         >
@@ -604,22 +899,85 @@ export function ClientEditor({
             </div>
             {logoUrlVisible ? (
               <FormFields
-                fields={[field('logoUrl', 'Company logo URL', 'url')]}
+                fields={withPlaceholders([
+                  field('logoUrl', 'Company logo URL', 'url'),
+                ])}
                 record={draftRecord ?? {}}
+                errors={stepErrors}
                 className="!grid-cols-1 !gap-3"
               />
             ) : (
               <input type="hidden" name="logoUrl" value={logoPreview} />
             )}
             <FormFields
-              fields={companyFields.map((item) => ({
-                ...item,
-                required: item.name === 'name',
-              }))}
+              fields={withPlaceholders(
+                companyProfileFields.map((item) => ({
+                  ...item,
+                  required: item.name === 'name',
+                })),
+              )}
               record={draftRecord ?? {}}
+              errors={stepErrors}
               className="!grid-cols-1 !gap-3 sm:!grid-cols-2 lg:!grid-cols-2"
             />
-            <Field label="Company phone">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Industry" error={stepErrors.industry}>
+                <Select
+                  name="industry"
+                  value={selectedIndustry}
+                  onChange={(event) => {
+                    const nextIndustry = event.target.value;
+                    setSelectedIndustry(nextIndustry);
+                    if (
+                      !(
+                        clientSubIndustryOptions[nextIndustry] ?? ['Other']
+                      ).includes(selectedSubIndustry)
+                    )
+                      setSelectedSubIndustry('');
+                    setDirty(true);
+                    onDirtyChange?.(true);
+                  }}
+                  aria-label="Industry"
+                  placeholder="Select industry"
+                >
+                  <option value="">Select industry</option>
+                  {industryOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Sub-industry" error={stepErrors.subIndustry}>
+                <Select
+                  name="subIndustry"
+                  value={selectedSubIndustry}
+                  onChange={(event) => {
+                    setSelectedSubIndustry(event.target.value);
+                    setDirty(true);
+                    onDirtyChange?.(true);
+                  }}
+                  aria-label="Sub-industry"
+                  placeholder={
+                    selectedIndustry
+                      ? 'Select sub-industry'
+                      : 'Select industry first'
+                  }
+                  disabled={!selectedIndustry}
+                >
+                  <option value="">Select sub-industry</option>
+                  {subIndustryOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            <Field
+              label="Company phone"
+              error={stepErrors.phone ?? stepErrors.phoneCountryCode}
+            >
               <div className="flex min-h-10 overflow-hidden rounded-[10px] border border-border bg-white shadow-sm transition focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
                 <div className="flex w-28 shrink-0 items-center gap-1.5 border-r border-border px-2 text-xs text-text-secondary">
                   <Globe2 size={15} aria-hidden="true" />
@@ -629,7 +987,7 @@ export function ClientEditor({
                     aria-label="Phone country code"
                     className="!min-h-8 !border-0 !bg-transparent !px-1 !py-1 !shadow-none focus:!ring-0"
                     placeholder="+91"
-                    defaultValue={(draftRecord ?? {}).phoneCountryCode ?? ''}
+                    defaultValue={(draftRecord ?? {}).phoneCountryCode ?? '+91'}
                   />
                 </div>
                 <Input
@@ -666,8 +1024,9 @@ export function ClientEditor({
               </summary>
               <div className="p-4">
                 <FormFields
-                  fields={addressFields}
+                  fields={withPlaceholders(addressFields)}
                   record={draftRecord ?? {}}
+                  errors={stepErrors}
                   className="!grid-cols-1 !gap-3 sm:!grid-cols-2 lg:!grid-cols-2"
                 />
               </div>
@@ -697,8 +1056,9 @@ export function ClientEditor({
               </summary>
               <div className="p-4">
                 <FormFields
-                  fields={additionalFields}
+                  fields={withPlaceholders(additionalFields)}
                   record={draftRecord ?? {}}
+                  errors={stepErrors}
                   className="!grid-cols-1 !gap-3 sm:!grid-cols-2 lg:!grid-cols-2"
                 />
               </div>
@@ -718,7 +1078,11 @@ export function ClientEditor({
               Staff creators are assigned automatically. Admins can assign
               active staff in this step.
             </p>
-            <FormFields fields={ownershipFields} record={draftRecord ?? {}} />
+            <FormFields
+              fields={withPlaceholders(ownershipFields)}
+              record={draftRecord ?? {}}
+              errors={stepErrors}
+            />
             {setupLoading && (
               <p role="status" className="text-sm text-text-secondary">
                 Loading active team members…
@@ -805,7 +1169,11 @@ export function ClientEditor({
                     Staff with permission only
                   </span>
                 </div>
-                <FormFields fields={noteFields} record={draftRecord ?? {}} />
+                <FormFields
+                  fields={withPlaceholders(noteFields)}
+                  record={draftRecord ?? {}}
+                  errors={stepErrors}
+                />
               </div>
             )}
           </section>
@@ -873,10 +1241,13 @@ export function ClientEditor({
             )}
             {setupOptions?.projects.length > 0 && (
               <div className="grid gap-3 rounded-xl border border-border p-3 sm:grid-cols-2">
-                <Field label="Optional project name">
-                  <input
-                    className="min-h-10 rounded-[10px] border border-border px-3 text-sm"
+                <Field
+                  label="Optional project name"
+                  error={stepErrors.projectName}
+                >
+                  <Input
                     value={setupSelections.projectName}
+                    placeholder="Enter a project name"
                     onChange={(event) =>
                       setSetupSelections((current) => ({
                         ...current,
@@ -885,10 +1256,12 @@ export function ClientEditor({
                     }
                   />
                 </Field>
-                <Field label="Project start date">
-                  <input
+                <Field
+                  label="Project start date"
+                  error={stepErrors.projectStartDate}
+                >
+                  <Input
                     type="date"
-                    className="min-h-10 rounded-[10px] border border-border px-3 text-sm"
                     value={setupSelections.projectStartDate}
                     onChange={(event) =>
                       setSetupSelections((current) => ({
@@ -1060,103 +1433,108 @@ export function ClientEditor({
               {draftMessage}
             </p>
           )}
-          <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
-            {stage > 0 ? (
-              <Button
-                variant="secondary"
-                type="button"
-                onClick={() => changeStage(stage - 1)}
-              >
-                Back
-              </Button>
-            ) : (
-              <Button variant="quiet" type="button" onClick={cancelSafely}>
-                Cancel
-              </Button>
+          {footerHost &&
+            createPortal(
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                {stage > 0 ? (
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() => changeStage(stage - 1)}
+                  >
+                    Back
+                  </Button>
+                ) : (
+                  <Button variant="quiet" type="button" onClick={cancelSafely}>
+                    Cancel
+                  </Button>
+                )}
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="accent"
+                    disabled={action.busy || checkingDuplicates}
+                    onClick={async () => {
+                      const values = collectValues(formRef.current);
+                      if (!String(values.name ?? '').trim()) {
+                        setDraftError(
+                          'Enter the company name before saving this draft.',
+                        );
+                        setStage(0);
+                        return;
+                      }
+                      setDraftError('');
+                      setDraftMessage('');
+                      try {
+                        const response = await api.post('/clients/drafts', {
+                          ...(draftId && { draftId }),
+                          data: values,
+                          setup: {
+                            ...setupSelections,
+                            accountOwnerId:
+                              setupSelections.accountOwnerId || null,
+                            backupOwnerId:
+                              setupSelections.backupOwnerId || null,
+                            onboardingTemplateId:
+                              setupSelections.onboardingTemplateId || null,
+                            projectTemplateId:
+                              setupSelections.projectTemplateId || null,
+                            projectStartDate:
+                              setupSelections.projectStartDate || null,
+                          },
+                        });
+                        setDraftId(response.data.id);
+                        setDraftOptions((current) => {
+                          const drafts = Array.isArray(current) ? current : [];
+                          return [
+                            {
+                              id: response.data.id,
+                              data: values,
+                              updatedAt: new Date().toISOString(),
+                            },
+                            ...drafts.filter(
+                              (draft) => draft.id !== response.data.id,
+                            ),
+                          ];
+                        });
+                        setDraftRecord(values);
+                        setDirty(false);
+                        onDirtyChange?.(false);
+                        setDraftMessage('Draft saved for your account.');
+                      } catch (error) {
+                        setDraftError(
+                          error.response?.data?.message ??
+                            'Draft could not be saved.',
+                        );
+                      }
+                    }}
+                  >
+                    Save Draft
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={action.busy || checkingDuplicates}
+                    form="client-create-form"
+                    type={stage === stages.length - 1 ? 'submit' : 'button'}
+                    onClick={
+                      stage < stages.length - 1
+                        ? () =>
+                            document
+                              .getElementById('client-create-form')
+                              ?.requestSubmit()
+                        : undefined
+                    }
+                  >
+                    {checkingDuplicates
+                      ? 'Checking possible matches…'
+                      : stage === stages.length - 1
+                        ? 'Create client'
+                        : 'Continue'}
+                  </Button>
+                </div>
+              </div>,
+              footerHost,
             )}
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                className="!border-accent !bg-accent !text-text-primary hover:!brightness-95"
-                disabled={action.busy || checkingDuplicates}
-                onClick={async () => {
-                  const values = {
-                    ...formValues(formRef.current, [...fields, ...noteFields]),
-                    contacts: contacts.map(({ key }) =>
-                      Object.fromEntries(
-                        Object.entries(
-                          formValues(
-                            formRef.current,
-                            prefixFields(key, allowNotes),
-                          ),
-                        ).map(([name, value]) => [
-                          name.slice(String(key).length + 1),
-                          value,
-                        ]),
-                      ),
-                    ),
-                  };
-                  if (!String(values.name ?? '').trim()) {
-                    setDraftError(
-                      'Enter the company name before saving this draft.',
-                    );
-                    setStage(0);
-                    return;
-                  }
-                  setDraftError('');
-                  setDraftMessage('');
-                  try {
-                    const response = await api.post('/clients/drafts', {
-                      ...(draftId && { draftId }),
-                      data: values,
-                      setup: {
-                        ...setupSelections,
-                        accountOwnerId: setupSelections.accountOwnerId || null,
-                        backupOwnerId: setupSelections.backupOwnerId || null,
-                        onboardingTemplateId:
-                          setupSelections.onboardingTemplateId || null,
-                        projectTemplateId:
-                          setupSelections.projectTemplateId || null,
-                        projectStartDate:
-                          setupSelections.projectStartDate || null,
-                      },
-                    });
-                    setDraftId(response.data.id);
-                    setDraftRecord(values);
-                    setDraftOptions(null);
-                    setDirty(false);
-                    onDirtyChange?.(false);
-                    setDraftMessage('Draft saved for your account.');
-                  } catch (error) {
-                    setDraftError(
-                      error.response?.data?.message ??
-                        'Draft could not be saved.',
-                    );
-                  }
-                }}
-              >
-                Save Draft
-              </Button>
-              <Button
-                variant="primary"
-                disabled={action.busy || checkingDuplicates}
-                type={stage === stages.length - 1 ? 'submit' : 'button'}
-                onClick={
-                  stage < stages.length - 1
-                    ? (event) =>
-                        event.currentTarget.closest('form')?.requestSubmit()
-                    : undefined
-                }
-              >
-                {checkingDuplicates
-                  ? 'Checking possible matches…'
-                  : stage === stages.length - 1
-                    ? 'Create client'
-                    : 'Continue'}
-              </Button>
-            </div>
-          </div>
         </form>
       </div>
     );
@@ -1165,17 +1543,7 @@ export function ClientEditor({
   function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
-    const people = contacts.map(({ key }) =>
-      Object.fromEntries(
-        Object.entries(formValues(form, prefixFields(key, allowNotes))).map(
-          ([name, value]) => [name.slice(String(key).length + 1), value],
-        ),
-      ),
-    );
-    save({
-      ...formValues(form, [...fields, ...noteFields]),
-      contacts: people,
-    });
+    save(collectValues(form));
   }
 
   return (
