@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const redactSensitiveText = require('./redact.js');
 
 const root = fs.realpathSync(path.resolve(__dirname, '..'));
 const stateDir = path.join(root, '.dev');
@@ -272,13 +273,6 @@ function writeState() {
   fs.renameSync(temporaryStateFile, stateFile);
 }
 
-function appendPrefixed(name, streamName, data, pending) {
-  const complete = (pending + data.toString()).split(/\r?\n/);
-  const remainder = complete.pop();
-  for (const line of complete) process[streamName].write(`[${name}] ${line}\n`);
-  return remainder;
-}
-
 function startChild(name, args, cwd) {
   const logFd = fs.openSync(logs[name], 'a');
   logHandles.add(logFd);
@@ -290,17 +284,17 @@ function startChild(name, args, cwd) {
     env: { ...process.env, FORCE_COLOR: '0' },
   });
   children.set(name, child);
-  let stdoutPending = '';
-  let stderrPending = '';
+  const pendingOutput = { stdout: '', stderr: '' };
   let watchFailurePending = '';
   const handleOutput = (data, streamName) => {
-    try {
-      fs.writeSync(logFd, data);
-    } catch {}
-    if (verbose) {
-      if (streamName === 'stdout')
-        stdoutPending = appendPrefixed(name, 'stdout', data, stdoutPending);
-      else stderrPending = appendPrefixed(name, 'stderr', data, stderrPending);
+    const lines = (pendingOutput[streamName] + data.toString()).split(/\r?\n/);
+    pendingOutput[streamName] = lines.pop();
+    for (const line of lines) {
+      const safeLine = redactSensitiveText(line);
+      try {
+        fs.writeSync(logFd, `${safeLine}\n`);
+      } catch {}
+      if (verbose) process[streamName].write(`[${name}] ${safeLine}\n`);
     }
     if (name === 'backend') {
       watchFailurePending = (watchFailurePending + data.toString()).slice(
@@ -327,7 +321,10 @@ function startChild(name, args, cwd) {
     handleOutput(data, 'stderr');
   });
   child.once('error', (error) => {
-    fs.writeSync(logFd, `\nFailed to start: ${error.message}\n`);
+    const safeMessage = redactSensitiveText(error.message);
+    fs.writeSync(logFd, `\nFailed to start: ${safeMessage}\n`);
+    if (verbose)
+      process.stderr.write(`[${name}] Failed to start: ${safeMessage}\n`);
     startupFailure = { name, code: null, signal: null };
     startupFailureResolve(startupFailure);
   });
@@ -343,10 +340,15 @@ function startChild(name, args, cwd) {
     }
   });
   child.once('close', () => {
-    if (stdoutPending && verbose)
-      process.stdout.write(`[${name}] ${stdoutPending}\n`);
-    if (stderrPending && verbose)
-      process.stderr.write(`[${name}] ${stderrPending}\n`);
+    for (const streamName of ['stdout', 'stderr']) {
+      const remainder = pendingOutput[streamName];
+      if (!remainder) continue;
+      const safeLine = redactSensitiveText(remainder);
+      try {
+        fs.writeSync(logFd, `${safeLine}\n`);
+      } catch {}
+      if (verbose) process[streamName].write(`[${name}] ${safeLine}\n`);
+    }
     if (logHandles.has(logFd)) {
       fs.closeSync(logFd);
       logHandles.delete(logFd);
@@ -359,7 +361,7 @@ function lastLogLines(name, count = 20) {
   try {
     const content = fs.readFileSync(logs[name], 'utf8');
     const lines = content.split(/\r?\n/).filter(Boolean);
-    return lines.slice(-count);
+    return lines.slice(-count).map(redactSensitiveText);
   } catch {
     return [];
   }
@@ -373,7 +375,7 @@ function printFailure(name, reason) {
   console.error(
     `Last ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} of .dev/${name}.log:`,
   );
-  for (const line of lines) console.error(`  ${line}`);
+  for (const line of lines) console.error(`  ${redactSensitiveText(line)}`);
 }
 
 function printReady() {

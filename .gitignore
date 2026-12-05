@@ -1,9 +1,9 @@
 node_modules/
 dist/
 coverage/
-.env
-.env.*
+.env*
 !.env.example
+*.backup
 *.log
 .dev/
 .DS_Store

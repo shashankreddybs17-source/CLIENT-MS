@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const redactSensitiveText = require('./redact.js');
 
 const root = path.resolve(__dirname, '..');
 const streams = [
@@ -13,7 +14,8 @@ function output(name, data) {
   const value = (pending.get(name) ?? '') + data;
   const lines = value.split(/\r?\n/);
   pending.set(name, lines.pop());
-  for (const line of lines) process.stdout.write(`[${name}] ${line}\n`);
+  for (const line of lines)
+    process.stdout.write(`[${name}] ${redactSensitiveText(line)}\n`);
 }
 
 function tail(file, lines = 20) {
@@ -33,7 +35,7 @@ for (const stream of streams) {
     const size = fs.statSync(stream.file).size;
     const initial = tail(stream.file);
     for (const line of initial)
-      process.stdout.write(`[${stream.name}] ${line}\n`);
+      process.stdout.write(`[${stream.name}] ${redactSensitiveText(line)}\n`);
     positions.set(stream.name, size);
     pending.set(stream.name, '');
   } catch {

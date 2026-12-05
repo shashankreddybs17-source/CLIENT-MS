@@ -6,7 +6,7 @@ import { initializeServiceAutomation } from '../features/services/scheduling.js'
 export async function openDatabase(config) {
   const connection = mongoose.createConnection(config.mongoUri, {
     dbName: config.databaseName,
-    serverSelectionTimeoutMS: 5000,
+    serverSelectionTimeoutMS: 8000,
   });
   try {
     await connection.asPromise();

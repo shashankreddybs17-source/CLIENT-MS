@@ -231,13 +231,9 @@ async function createDemoData(db) {
   await db
     .collection('serviceScheduleSlots')
     .createIndex({ scheduleKey: 1 }, { unique: true });
-  await db.collection('tasks').createIndex(
-    { serviceScheduleTaskKey: 1 },
-    {
-      unique: true,
-      partialFilterExpression: { serviceScheduleTaskKey: { $exists: true } },
-    },
-  );
+  await db
+    .collection('tasks')
+    .createIndex({ serviceScheduleTaskKey: 1 }, { unique: true, sparse: true });
 
   const clientRecords = [];
   for (let index = 0; index < clientNames.length; index += 1) {
@@ -747,8 +743,6 @@ async function createDemoData(db) {
         marked('onboarding', `${client.clientRef}:${position + 1}`),
         {
           clientId: client._id,
-          templateId: null,
-          templateItemId: null,
           title: [
             'Confirm project brief',
             'Collect brand assets',

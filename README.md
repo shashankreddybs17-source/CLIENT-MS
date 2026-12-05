@@ -8,11 +8,7 @@ The Client Panel and client sign-in, finance and billing, AI features, and produ
 
 ## Run locally
 
-Use Node.js 24 and MongoDB. Use your existing database service or start MongoDB with Docker Compose:
-
-```powershell
-docker compose up -d mongo redis
-```
+Use Node.js 24 and MongoDB Community Server for Windows. Start the local MongoDB service with `npm run db:local:up`.
 
 From the workspace root, install dependencies and copy the backend environment template:
 
@@ -27,7 +23,18 @@ If PowerShell blocks `npm`, run this once in PowerShell, then open a new termina
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
-Set `MONGODB_URI` and `MONGODB_DATABASE` in `backend/.env` for your instance. Keep connection credentials private. The Compose service listens on loopback. Task recurrence and meeting reminders are processed by a MongoDB-backed scheduler. Reminder jobs have unique keys, atomic claims with expiring leases, bounded retries, and idempotent notification writes.
+## Local development database
+
+The local development profile uses the MongoDB Windows service at `127.0.0.1:27017` and the `client_management_dev` database. Start or check the service and verify a MongoDB ping with:
+
+```powershell
+npm run db:local:up
+npm run db:check
+```
+
+To stop the Windows service, run `Stop-Service MongoDB` from an Administrator PowerShell. No Docker or Redis service is required for local scheduling; task recurrence and meeting reminders use the MongoDB-backed scheduler.
+
+To switch back to Atlas, restore the saved environment values with `Copy-Item backend/.env.atlas.backup backend/.env`, then allow your current public IP in Atlas Network Access. Keep `.env` and backup files private and out of Git.
 
 Set `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in your shell or temporarily in `backend/.env`. Use a unique temporary password with 12 to 128 characters, then run:
 

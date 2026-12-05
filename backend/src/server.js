@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import redactSensitiveText from '../../scripts/redact.js';
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { initializeDatabase, openDatabase } from './db/database.js';
@@ -8,6 +9,13 @@ import {
 } from './features/operations/reminders.js';
 import { attachRealtime } from './realtime.js';
 import { createIntegrations } from './services/integrations.js';
+
+function formatError(error) {
+  const name = error?.name || 'Error';
+  const code = error?.code ?? error?.codeName ?? 'none';
+  const message = redactSensitiveText(error?.message || String(error));
+  return `name=${name} code=${code} message=${message}`;
+}
 
 async function main() {
   const config = readConfig();
@@ -34,7 +42,7 @@ async function main() {
           `API port ${config.port} is already in use. Stop the existing project server, then start the app from the project root with npm run dev.`,
         );
       } else {
-        console.error('API failed to listen:', error.code ?? error.name);
+        console.error('API failed to listen:', formatError(error));
       }
       void shutdown();
       process.exitCode = 1;
@@ -53,7 +61,7 @@ async function main() {
         await connection.close();
       })();
       stopping.catch((error) => {
-        console.error('API shutdown failed:', error.name);
+        console.error('API shutdown failed:', formatError(error));
         process.exitCode = 1;
       });
       return stopping;
@@ -67,9 +75,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(
-    'API startup failed. Check the database connection and backend environment.',
-    error.name,
-  );
+  console.error('API startup failed:', formatError(error));
   process.exitCode = 1;
 });
