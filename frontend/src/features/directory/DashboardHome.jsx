@@ -4,7 +4,9 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
   ArrowUpRight,
+  ArrowUp,
   BadgeCheck,
   CalendarClock,
   CheckCircle2,
@@ -15,9 +17,9 @@ import {
   ChevronRight,
   Clock3,
   FolderKanban,
+  GripVertical,
   Info,
   LifeBuoy,
-  ListFilter,
   Maximize2,
   Plus,
   RefreshCw,
@@ -36,7 +38,6 @@ import {
   Input,
   Select,
   Skeleton,
-  StatCard,
   FilterToolbar,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
@@ -90,36 +91,36 @@ function SortableWidgetOption({ id, enabled, onToggle, move, order }) {
         transform: CSS.Transform.toString(sortable.transform),
         transition: sortable.transition,
       }}
-      className={`flex min-h-10 items-center gap-3 rounded-lg border border-border px-3 ${sortable.isDragging ? 'z-10 bg-white shadow-lg' : ''}`}
+      className={'flex min-h-10 items-center gap-3 rounded-lg border border-border px-3 ' + (sortable.isDragging ? 'z-10 bg-white shadow-lg' : '')}
     >
       <button
         type="button"
-        aria-label={`Drag ${widgetLabels[id]}`}
-        className="cursor-grab touch-none text-muted active:cursor-grabbing"
+        aria-label={'Drag ' + widgetLabels[id]}
+        className="cursor-grab touch-none text-muted hover:text-primary active:cursor-grabbing"
         {...sortable.attributes}
         {...sortable.listeners}
       >
-        â‹®â‹®
+        <GripVertical size={16} aria-hidden="true" />
       </button>
       <Input type="checkbox" checked={enabled} onChange={onToggle} />
       <span className="flex-1 text-sm">{widgetLabels[id]}</span>
       <Button
         type="button"
         variant="quiet"
-        aria-label={`Move ${widgetLabels[id]} up`}
+        aria-label={'Move ' + widgetLabels[id] + ' up'}
         disabled={order.indexOf(id) <= 0}
         onClick={() => move(id, -1)}
       >
-        â†‘
+        <ArrowUp size={14} aria-hidden="true" />
       </Button>
       <Button
         type="button"
         variant="quiet"
-        aria-label={`Move ${widgetLabels[id]} down`}
+        aria-label={'Move ' + widgetLabels[id] + ' down'}
         disabled={order.indexOf(id) >= order.length - 1}
         onClick={() => move(id, 1)}
       >
-        â†“
+        <ArrowDown size={14} aria-hidden="true" />
       </Button>
     </label>
   );
@@ -168,7 +169,7 @@ function queryPath(filters) {
 }
 
 function ChartLoading() {
-  return <Skeleton className="h-64 w-full" />;
+  return <Skeleton className="h-[230px] w-full" />;
 }
 
 function ChartCard({
@@ -202,12 +203,363 @@ function ChartCard({
       variant="stretch"
       className="min-w-0 shadow-sm transition-shadow hover:shadow-md"
     >
-      {summary && <p className="mb-3 text-xs text-muted">{summary}</p>}
-      {filterScope && (
-        <p className="mb-3 text-xs text-muted">Filters: {filterScope}</p>
+      {(summary || filterScope) && (
+        <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
+          {summary && <p className="m-0 text-xs text-muted">{summary}</p>}
+          {filterScope && (
+            <span className="group relative ml-auto inline-flex shrink-0">
+              <button
+                aria-label={`${title} filter information`}
+                className="grid h-6 w-6 place-items-center rounded-md text-muted hover:bg-page hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                title={`Filters: ${filterScope}`}
+                type="button"
+              >
+                <Info size={14} aria-hidden="true" />
+              </button>
+              <span
+                className="pointer-events-none absolute right-0 top-6 z-40 hidden w-64 rounded-lg border border-border bg-white p-2.5 text-xs font-normal text-text-secondary shadow-lg group-hover:block group-focus-within:block"
+                role="tooltip"
+              >
+                Filters: {filterScope}
+              </span>
+            </span>
+          )}
+        </div>
       )}
       <Suspense fallback={<ChartLoading />}>{children}</Suspense>
     </Card>
+  );
+}
+
+function DashboardKpiCard({
+  label,
+  value,
+  icon: Icon,
+  tone = 'primary',
+  note,
+  secondary,
+  to,
+}) {
+  const toneClasses = {
+    primary: 'bg-primary/10 text-primary',
+    teal: 'bg-accent-soft text-accent',
+    success: 'bg-success-soft text-success',
+    warning: 'bg-warning-soft text-warning',
+    info: 'bg-info-soft text-info',
+    danger: 'bg-danger-soft text-danger',
+  };
+  return (
+    <Link
+      to={to}
+      className="block h-[118px] rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+    >
+      <Card
+        variant="stat"
+        className="!h-full !min-h-0 !rounded-xl !p-0 transition-shadow hover:shadow-md"
+      >
+        <div className="flex h-full min-w-0 items-center gap-3 px-3.5 py-3.5 sm:px-4">
+          <span
+            className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${toneClasses[tone] ?? toneClasses.primary}`}
+          >
+            <Icon size={18} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-h-8 items-start justify-between gap-1">
+              <p className="m-0 line-clamp-2 text-[13px] font-medium leading-4 text-text-secondary">
+                {label}
+              </p>
+              {note && (
+                <span className="group relative inline-flex shrink-0">
+                  <span
+                    aria-label={`${label} details`}
+                    className="grid h-5 w-5 place-items-center rounded text-muted"
+                    title={note}
+                    tabIndex={0}
+                  >
+                    <Info size={13} aria-hidden="true" />
+                  </span>
+                  <span
+                    className="pointer-events-none absolute right-0 top-5 z-30 hidden w-56 rounded-md border border-border bg-white p-2 text-xs text-text-secondary shadow-lg group-hover:block group-focus-within:block"
+                    role="tooltip"
+                  >
+                    {note}
+                  </span>
+                </span>
+              )}
+            </div>
+            <p className="m-0 mt-1 font-display text-[26px] font-semibold leading-7 tracking-tight tabular-nums text-text-primary">
+              {value}
+            </p>
+            {secondary && (
+              <p className="m-0 mt-1 truncate text-[11px] leading-4 text-muted">
+                {secondary}
+              </p>
+            )}
+          </div>
+        </div>
+      </Card>
+    </Link>
+  );
+}
+
+function CompactRows({
+  rows,
+  empty,
+  render,
+  caption,
+  viewAll,
+  viewAllLabel = 'View all',
+  limit = 6,
+}) {
+  const visibleRows = (rows ?? []).slice(0, limit);
+  return (
+    <div className="grid gap-2">
+      {caption && (
+        <p className="m-0 text-[11px] leading-4 text-muted">{caption}</p>
+      )}
+      {visibleRows.length ? (
+        <ul className="m-0 grid max-h-72 list-none gap-1.5 overflow-y-auto p-0 pr-1">
+          {visibleRows.map(render)}
+        </ul>
+      ) : (
+        <EmptyState compact>{empty}</EmptyState>
+      )}
+      {viewAll && (
+        <div className="flex justify-end border-t border-border pt-2">
+          <Link
+            className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            to={viewAll}
+          >
+            {viewAllLabel}
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function shortReference(item) {
+  const value = item.code ?? item.reference;
+  if (value) return String(value);
+  const id = String(item.id ?? item._id ?? '');
+  return id ? `#${id.slice(-6).toUpperCase()}` : '';
+}
+
+function relatedRecordLabel(item) {
+  const labels = [item.clientName, item.projectName].filter(Boolean);
+  if (labels.length) return labels.join(' · ');
+  if (item.projectId) return `Project ${shortReference({ id: item.projectId })}`;
+  if (item.clientId) return `Client ${shortReference({ id: item.clientId })}`;
+  return shortReference(item);
+}
+
+function priorityTone(priority) {
+  if (['urgent', 'high'].includes(priority)) return 'danger';
+  if (priority === 'medium') return 'warning';
+  if (priority === 'low') return 'success';
+  return 'neutral';
+}
+
+function taskChartColor(status) {
+  return {
+    todo: chartColors.purple,
+    open: chartColors.purple,
+    in_progress: chartColors.amber,
+    blocked: chartColors.red,
+    done: chartColors.green,
+    completed: chartColors.green,
+    review: chartColors.blue,
+  }[status] ?? chartColors.slate;
+}
+
+function CompactTaskRow({ item }) {
+  const dueDate = item.dueAt ? new Date(item.dueAt) : null;
+  return (
+    <li key={item.id}>
+      <Link
+        className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border border-border/80 px-2.5 py-2 transition-colors hover:border-primary/25 hover:bg-page focus-visible:outline-2 focus-visible:outline-primary sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
+        to={recordPath(item, 'tasks')}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <ClipboardCheck size={15} className="shrink-0 text-primary" aria-hidden="true" />
+          <span className="min-w-0">
+            <span className="block truncate text-xs font-semibold text-text-primary">{item.name}</span>
+            <span className="block truncate text-[10px] text-muted">{relatedRecordLabel(item)}</span>
+          </span>
+        </span>
+        {item.priority && <Badge tone={priorityTone(item.priority)}>{humanize(item.priority)}</Badge>}
+        <span className="text-[11px] tabular-nums text-text-secondary">
+          {dueDate ? showDate(item.dueAt) : 'No deadline'}
+        </span>
+        <Badge tone={statusTone(item.status)}>{humanize(item.status)}</Badge>
+      </Link>
+    </li>
+  );
+}
+
+function scheduleTypeStyle(type) {
+  const value = String(type ?? '').toLowerCase();
+  if (value.includes('meeting'))
+    return { Icon: CalendarDays, bar: 'bg-info', icon: 'bg-info-soft text-info' };
+  if (value.includes('task') || value.includes('deadline'))
+    return { Icon: ClipboardCheck, bar: 'bg-primary', icon: 'bg-primary/10 text-primary' };
+  if (value.includes('work') || value.includes('deliverable'))
+    return { Icon: BadgeCheck, bar: 'bg-warning', icon: 'bg-warning-soft text-warning' };
+  if (value.includes('request'))
+    return { Icon: LifeBuoy, bar: 'bg-danger', icon: 'bg-danger-soft text-danger' };
+  if (value.includes('project') || value.includes('milestone'))
+    return { Icon: FolderKanban, bar: 'bg-secondary-plum', icon: 'bg-secondary-plum/10 text-secondary-plum' };
+  return { Icon: CalendarClock, bar: 'bg-accent', icon: 'bg-accent-soft text-accent' };
+}
+
+function CompactScheduleRow({ item, to }) {
+  const { Icon, bar, icon } = scheduleTypeStyle(item.type);
+  const value = item.startsAt ?? item.dueAt;
+  const typeName = String(item.type ?? '').toLowerCase();
+  const time = item.allDay
+    ? 'All day'
+    : /deadline|milestone|deliverable/.test(typeName) && value
+      ? showDate(value)
+    : value
+      ? new Date(value).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+      : 'Time set';
+  const overdue = Boolean(item.overdue || String(item.type ?? '').toLowerCase().includes('overdue'));
+  const context = [
+    humanize(item.type),
+    relatedRecordLabel(item),
+    item.organizerName ? `Organizer: ${item.organizerName}` : '',
+    item.participantNames?.length
+      ? `With ${item.participantNames.join(', ')}`
+      : '',
+  ].filter(Boolean).join(' · ');
+  return (
+    <li key={item.eventKey ?? `${item.id}-${item.type}`}>
+      <Link
+        className="grid min-w-0 grid-cols-[3.25rem_minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-border/80 p-2 transition-colors hover:border-primary/25 hover:bg-page focus-visible:outline-2 focus-visible:outline-primary"
+        to={to}
+      >
+        <span className="rounded-md bg-page px-1.5 py-1 text-center text-[10px] font-semibold tabular-nums text-text-secondary">{time}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={`relative grid h-7 w-7 shrink-0 place-items-center rounded-md ${icon}`}>
+            <span className={`absolute inset-y-1 left-0 w-0.5 rounded-full ${bar}`} aria-hidden="true" />
+            <Icon size={14} aria-hidden="true" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-xs font-semibold text-text-primary">{item.name ?? humanize(item.type)}</span>
+            <span className="block truncate text-[10px] text-muted">{context}</span>
+          </span>
+        </span>
+        <Badge tone={overdue ? 'danger' : item.status ? statusTone(item.status) : 'neutral'}>
+          {overdue ? 'Overdue' : humanize(item.status ?? 'scheduled')}
+        </Badge>
+      </Link>
+    </li>
+  );
+}
+
+function ActionCenterTable({ rows = [], kind, total = 0 }) {
+  const orderedRows =
+    kind === 'attention'
+      ? [...rows].sort((left, right) => {
+          const leftOverdue = String(left.type ?? '').toLowerCase().includes('overdue');
+          const rightOverdue = String(right.type ?? '').toLowerCase().includes('overdue');
+          if (leftOverdue !== rightOverdue) return Number(rightOverdue) - Number(leftOverdue);
+          const priorityRank = { urgent: 4, high: 3, medium: 2, low: 1 };
+          return (
+            (priorityRank[right.priority] ?? 0) - (priorityRank[left.priority] ?? 0) ||
+            new Date(left.dueAt ?? 0) - new Date(right.dueAt ?? 0)
+          );
+        })
+      : rows;
+  const visibleRows = orderedRows.slice(0, 6);
+  const summary =
+    kind === 'approvals'
+      ? `${formatNumber(total)} approvals awaiting review`
+      : kind === 'requests'
+        ? `${formatNumber(total)} open requests`
+        : `${formatNumber(total)} overdue items total · preview also includes blocked work`;
+  const pathFor = (item) =>
+    kind === 'approvals'
+      ? '/approvals?record=' + (item.id ?? item._id)
+      : kind === 'requests'
+        ? '/requests?record=' + (item.id ?? item._id)
+        : recordPath(item, 'tasks');
+
+  if (!visibleRows.length) {
+    const message = {
+      approvals: 'No approvals are awaiting action.',
+      requests: 'No open requests.',
+      attention: 'No overdue or blocked work needs attention.',
+    }[kind];
+    return <EmptyState compact>{message}</EmptyState>;
+  }
+
+  return (
+    <div className="grid gap-2">
+      <p className="m-0 text-[11px] leading-4 text-muted">
+        {kind === 'attention'
+          ? summary
+          : `Showing ${visibleRows.length} of ${formatNumber(total)} total`}
+      </p>
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table className="w-full min-w-[570px] border-collapse text-left text-xs">
+          <thead className="bg-page text-[10px] font-semibold uppercase tracking-wide text-muted">
+            <tr>
+              <th className="px-2.5 py-2">Work item</th>
+              <th className="px-2.5 py-2">Client / project</th>
+              <th className="px-2.5 py-2">Due date</th>
+              <th className="px-2.5 py-2">Status</th>
+              <th className="px-2 py-2"><span className="sr-only">Open</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.map((item) => {
+              const isOverdue =
+                kind === 'attention' &&
+                String(item.type ?? '').toLowerCase().includes('overdue');
+              const rawStatus = item.stage ?? item.status ?? item.priority ?? 'open';
+              const status = isOverdue ? 'overdue' : rawStatus;
+              const reference = shortReference(item);
+              return (
+                <tr className="border-t border-border/80" key={`${item.type}-${item.id ?? item._id}`}>
+                  <td className="max-w-[15rem] px-2.5 py-2">
+                    <Link
+                      className="block truncate font-semibold text-text-primary hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+                      title={item.name}
+                      to={pathFor(item)}
+                    >
+                      {item.name ?? humanize(item.type)}
+                    </Link>
+                    <span className="block truncate text-[10px] text-muted">
+                      {humanize(item.type ?? kind)}{reference ? ` · ${reference}` : ''}
+                    </span>
+                  </td>
+                  <td className="max-w-[12rem] truncate px-2.5 py-2 text-text-secondary" title={relatedRecordLabel(item)}>
+                    {relatedRecordLabel(item) || '—'}
+                  </td>
+                  <td className="whitespace-nowrap px-2.5 py-2 tabular-nums text-text-secondary">
+                    {item.dueAt ? showDate(item.dueAt) : 'No due date'}
+                  </td>
+                  <td className="px-2.5 py-2">
+                    <Badge tone={statusTone(status)}>{humanize(status)}</Badge>
+                  </td>
+                  <td className="px-2 py-2">
+                    <Link
+                      aria-label={`Open ${item.name ?? humanize(item.type)}`}
+                      className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-primary/10 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                      to={pathFor(item)}
+                    >
+                      <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
@@ -351,8 +703,9 @@ function RowLink({
 }
 
 function recordPath(item, fallback) {
+  const id = item.id ?? item._id;
   if (item.type?.includes('project'))
-    return '/projects/' + (item.projectId ?? item.id);
+    return '/projects/' + (item.projectId ?? id);
   if (item.type?.includes('milestone') || item.type?.includes('deliverable'))
     return (
       '/projects/' +
@@ -361,10 +714,10 @@ function recordPath(item, fallback) {
       (item.type.includes('milestone') ? 'milestones' : 'deliverables')
     );
   if (item.type === 'approval' || item.type?.startsWith('pending_'))
-    return '/approvals?record=' + item.id;
-  if (item.type === 'meeting') return '/meetings?record=' + item.id;
-  if (item.type === 'request') return '/requests?record=' + item.id;
-  return '/' + fallback + '?record=' + item.id;
+    return '/approvals?record=' + id;
+  if (item.type === 'meeting') return '/meetings?record=' + id;
+  if (item.type === 'request') return '/requests?record=' + id;
+  return '/' + fallback + '?record=' + id;
 }
 
 function chartBase() {
@@ -415,6 +768,7 @@ function DashboardDateRange({ id, from, to, onChange }) {
   );
   const [preset, setPreset] = useState('Custom');
   const containerRef = useRef(null);
+  const [popoverPosition, setPopoverPosition] = useState({ left: 16, top: 16 });
   const label = from
     ? `${dateLabel(from)}${to ? ` – ${dateLabel(to)}` : ' – Choose end date'}`
     : to
@@ -423,6 +777,25 @@ function DashboardDateRange({ id, from, to, onChange }) {
 
   useEffect(() => {
     if (!open) return undefined;
+    const positionPopover = () => {
+      const bounds = containerRef.current?.getBoundingClientRect();
+      if (!bounds) return;
+      const popoverWidth = Math.min(672, window.innerWidth - 32);
+      const popoverHeight = Math.min(520, window.innerHeight - 32);
+      setPopoverPosition({
+        left: Math.max(
+          16,
+          Math.min(bounds.left, window.innerWidth - popoverWidth - 16),
+        ),
+        top: Math.max(
+          16,
+          Math.min(bounds.bottom + 6, window.innerHeight - popoverHeight - 16),
+        ),
+      });
+    };
+    positionPopover();
+    window.addEventListener('resize', positionPopover);
+    window.addEventListener('scroll', positionPopover, true);
     const closeOutside = (event) => {
       if (!containerRef.current?.contains(event.target)) setOpen(false);
     };
@@ -434,6 +807,8 @@ function DashboardDateRange({ id, from, to, onChange }) {
     return () => {
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('keydown', closeEscape);
+      window.removeEventListener('resize', positionPopover);
+      window.removeEventListener('scroll', positionPopover, true);
     };
   }, [open, containerRef]);
 
@@ -553,7 +928,8 @@ function DashboardDateRange({ id, from, to, onChange }) {
         <div
           aria-label="Select deadline date range"
           aria-modal="false"
-          className="absolute left-0 top-[calc(100%+6px)] z-40 w-[min(42rem,calc(100vw-2rem))] rounded-xl border border-border bg-white p-4 shadow-xl"
+          className="fixed z-[100] max-h-[calc(100vh-2rem)] w-[min(42rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-border bg-white p-4 shadow-xl"
+          style={popoverPosition}
           role="dialog"
         >
           <div className="grid gap-4 md:grid-cols-[132px_minmax(0,1fr)]">
@@ -701,14 +1077,14 @@ function DashboardFilters({
   );
   const hasDraft = Object.values(filters).some(Boolean);
   const hasApplied = Object.values(appliedFilters).some(Boolean);
-  const columnCount =
+  const desktopColumns =
     2 + Number(showClients) + Number(showProjects) + Number(showAssignees);
   const desktopGrid = {
-    2: 'xl:grid-cols-2',
-    3: 'xl:grid-cols-3',
-    4: 'xl:grid-cols-4',
-    5: 'xl:grid-cols-5',
-  }[columnCount];
+    2: 'xl:!grid-cols-[minmax(0,1fr)_auto]',
+    3: 'xl:!grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]',
+    4: 'xl:!grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]',
+    5: 'xl:!grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)_auto]',
+  }[desktopColumns];
   const clientName = clients?.find(
     (row) => row.id === appliedFilters.clientId,
   )?.name;
@@ -760,48 +1136,19 @@ function DashboardFilters({
   return (
     <FilterToolbar
       as="form"
-      className={`!grid !grid-cols-1 !items-end !gap-3 !rounded-lg !p-3 sm:!grid-cols-2 ${desktopGrid}`}
+      className={`!grid !grid-cols-1 !items-center !gap-2 !rounded-xl !p-2 sm:!grid-cols-2 ${desktopGrid}`}
       onSubmit={(event) => {
         event.preventDefault();
         apply();
       }}
       aria-label="Dashboard filters"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-border pb-2 sm:col-span-2 xl:col-span-full">
-        <div className="flex items-center gap-2">
-          <ListFilter size={16} className="text-primary" aria-hidden="true" />
-          <span className="text-sm font-semibold text-text-primary">
-            Filters
-          </span>
-          {hasApplied && (
-            <span className="text-xs text-muted">
-              Applied filters update the dashboard after Apply filters.
-            </span>
-          )}
-        </div>
-        <span className="group relative inline-flex">
-          <button
-            aria-label="Filter behavior information"
-            className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-page focus-visible:outline-2 focus-visible:outline-primary"
-            title="Client, project and assignee filters apply only to supported sections. Date range affects deadlines only."
-            type="button"
-          >
-            <Info size={15} aria-hidden="true" />
-          </button>
-          <span
-            className="pointer-events-none absolute right-0 top-6 z-40 hidden w-64 rounded-lg border border-border bg-white p-2.5 text-xs font-normal text-text-secondary shadow-lg group-hover:block group-focus-within:block"
-            role="tooltip"
-          >
-            Client, project and assignee filters apply only to supported
-            sections. Date range affects deadlines only.
-          </span>
-        </span>
-      </div>
-
       {showClients && (
-        <Field label="Client">
+        <div className="min-w-0">
+          <label className="sr-only" htmlFor="dashboard-client-filter">Client</label>
           <Combobox
             aria-label="Client filter"
+            id="dashboard-client-filter"
             className="!min-h-9 !rounded-lg !px-3 !py-1.5 !text-[13px]"
             clearable
             clearLabel="Clear client filter"
@@ -826,12 +1173,14 @@ function DashboardFilters({
               </option>
             ))}
           </Combobox>
-        </Field>
+        </div>
       )}
       {showProjects && (
-        <Field label="Project">
+        <div className="min-w-0">
+          <label className="sr-only" htmlFor="dashboard-project-filter">Project</label>
           <Combobox
             aria-label="Project filter"
+            id="dashboard-project-filter"
             className="!min-h-9 !rounded-lg !px-3 !py-1.5 !text-[13px]"
             clearable
             clearLabel="Clear project filter"
@@ -860,20 +1209,23 @@ function DashboardFilters({
               </option>
             ))}
           </Combobox>
-        </Field>
+        </div>
       )}
-      <Field label="Deadline dates">
+      <div className="min-w-0">
+        <label className="sr-only" htmlFor="dashboard-deadline-range">Deadline date range</label>
         <DashboardDateRange
           id="dashboard-deadline-range"
           from={filters.dateFrom}
           to={filters.dateTo}
           onChange={updateDateRange}
         />
-      </Field>
+      </div>
       {showAssignees && (
-        <Field label="Assignee">
+        <div className="min-w-0">
+          <label className="sr-only" htmlFor="dashboard-assignee-filter">Assignee</label>
           <Combobox
             aria-label="Assignee filter"
+            id="dashboard-assignee-filter"
             className="!min-h-9 !rounded-lg !px-3 !py-1.5 !text-[13px]"
             clearable
             clearLabel="Clear assignee filter"
@@ -899,27 +1251,44 @@ function DashboardFilters({
               </option>
             ))}
           </Combobox>
-        </Field>
+        </div>
       )}
-      <div className="flex items-center gap-2 sm:col-span-2 xl:col-span-1">
+      <div className="flex min-w-0 items-center gap-1.5 sm:col-span-2 xl:col-span-1">
         <Button
-          className="!min-h-9 !rounded-lg whitespace-nowrap"
+          aria-label="Apply filters"
+          className="!min-h-9 !flex-1 !rounded-lg !px-3 whitespace-nowrap"
           type="submit"
           variant="primary"
           icon={Search}
         >
-          Apply filters
+          Apply
         </Button>
-        {(hasDraft || hasApplied) && (
-          <Button
-            className="!min-h-9 !rounded-lg whitespace-nowrap"
-            onClick={reset}
+        <Button
+          className="!min-h-9 !rounded-lg !px-3 whitespace-nowrap"
+          disabled={!hasDraft && !hasApplied}
+          onClick={reset}
+          type="button"
+          variant="secondary"
+        >
+          Clear
+        </Button>
+        <span className="group relative inline-flex shrink-0">
+          <button
+            aria-label="Filter behavior information"
+            className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-page focus-visible:outline-2 focus-visible:outline-primary"
+            title="Client, project and assignee filters apply only to supported sections. Date range affects deadlines only."
             type="button"
-            variant="secondary"
           >
-            Clear all
-          </Button>
-        )}
+            <Info size={15} aria-hidden="true" />
+          </button>
+          <span
+            className="pointer-events-none absolute right-0 top-8 z-40 hidden w-64 rounded-lg border border-border bg-white p-2.5 text-xs font-normal text-text-secondary shadow-lg group-hover:block group-focus-within:block"
+            role="tooltip"
+          >
+            Client, project and assignee filters apply only to supported
+            sections. Date range affects deadlines only.
+          </span>
+        </span>
       </div>
       {chips.length > 0 && (
         <div
@@ -982,6 +1351,7 @@ export function DashboardHome({ user }) {
   const [requestBreakdown, setRequestBreakdown] = useState('status');
   const [trendDays, setTrendDays] = useState('30');
   const [scheduleView, setScheduleView] = useState('calendar');
+  const [workView, setWorkView] = useState('today');
   const [actionCenterView, setActionCenterView] = useState('attention');
   const [calendarMonth, setCalendarMonth] = useState(
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -1094,7 +1464,7 @@ export function DashboardHome({ user }) {
       counts?.activeClients,
       Users,
       'info',
-      'Client filter applies.',
+      'Counts active clients in your authorized scope. The client filter applies.',
       can(user, 'clients', 'view'),
     ],
     [
@@ -1102,7 +1472,7 @@ export function DashboardHome({ user }) {
       counts?.activeProjects,
       FolderKanban,
       'teal',
-      'Client and project filters apply.',
+      'Counts active projects in your authorized scope. Client and project filters apply.',
       can(user, 'projects', 'view'),
     ],
     [
@@ -1110,19 +1480,16 @@ export function DashboardHome({ user }) {
       counts?.assignedTasks,
       ClipboardCheck,
       'primary',
-      <>
-        Pending in scope: {formatNumber(counts?.pendingTasks)}
-        <br />
-        Filters: Client, project, assignee
-      </>,
+      'Counts tasks assigned to you. Pending in scope is a separate total of open tasks within the selected scope.',
       can(user, 'tasks', 'view'),
+      `Pending in scope: ${formatNumber(counts?.pendingTasks)}`,
     ],
     [
       'Overdue items',
       counts?.overdueItems,
       AlertTriangle,
       'danger',
-      'Open work past its deadline. Client and project filters apply; assignee applies to task items.',
+      'Open tasks, projects, milestones and deliverables past their deadline. Client and project filters apply; assignee applies to tasks.',
       can(user, 'tasks', 'view') || can(user, 'projects', 'view'),
     ],
     [
@@ -1130,7 +1497,7 @@ export function DashboardHome({ user }) {
       counts?.approvalsAwaitingAction,
       BadgeCheck,
       'warning',
-      'Pending review in your scope. Client and project filters apply.',
+      'Approvals awaiting review in your authorized scope. Client and project filters apply.',
       can(user, 'approvals', 'view'),
     ],
     [
@@ -1138,7 +1505,7 @@ export function DashboardHome({ user }) {
       counts?.upcomingMeetings,
       CalendarClock,
       'teal',
-      'Scheduled within the next 7 days. Client and project filters apply.',
+      'Meetings scheduled in the next 7 days in your authorized scope. Client and project filters apply.',
       can(user, 'meetings', 'view'),
     ],
   ].filter((card) => card[5]);
@@ -1220,7 +1587,7 @@ export function DashboardHome({ user }) {
           {deadlineSum ? (
             <BarChart
               type="bar"
-              height={300}
+              height={230}
               series={[
                 {
                   name: 'Open items',
@@ -1229,8 +1596,8 @@ export function DashboardHome({ user }) {
               ]}
               options={{
                 ...base,
-                colors: [chartColors.teal],
-                plotOptions: { bar: { borderRadius: 4, columnWidth: '52%' } },
+                colors: [chartColors.amber],
+                plotOptions: { bar: { borderRadius: 4, columnWidth: '48%' } },
                 xaxis: {
                   categories: deadlineRows.map(({ date }) =>
                     new Date(date + 'T00:00:00Z').toLocaleDateString(
@@ -1238,7 +1605,22 @@ export function DashboardHome({ user }) {
                       { day: 'numeric', month: 'short', timeZone: 'UTC' },
                     ),
                   ),
+                  labels: {
+                    style: { fontSize: '10px', colors: 'var(--color-muted)' },
+                    rotate: -35,
+                    rotateAlways: false,
+                    hideOverlappingLabels: true,
+                  },
                 },
+                yaxis: {
+                  ...base.yaxis,
+                  tickAmount: 4,
+                  labels: {
+                    style: { fontSize: '10px', colors: 'var(--color-muted)' },
+                    formatter: formatNumber,
+                  },
+                },
+                grid: { ...base.grid, padding: { left: 4, right: 4 } },
                 tooltip: { ...base.tooltip, y: { formatter: formatNumber } },
               }}
             />
@@ -1253,17 +1635,11 @@ export function DashboardHome({ user }) {
       const donutOptions = {
         ...base,
         labels: taskStatusEntries.map(([status]) => humanize(status)),
-        colors: [
-          chartColors.blue,
-          chartColors.indigo,
-          chartColors.amber,
-          chartColors.green,
-          chartColors.slate,
-        ],
+        colors: taskStatusEntries.map(([status]) => taskChartColor(status)),
         plotOptions: {
           pie: {
             donut: {
-              size: '68%',
+              size: '72%',
               labels: {
                 show: true,
                 total: {
@@ -1281,11 +1657,13 @@ export function DashboardHome({ user }) {
             },
           },
         },
-        dataLabels: {
-          enabled: true,
-          formatter: (value) => Math.round(value) + '%',
-        },
+        dataLabels: { enabled: false },
+        legend: { show: false },
       };
+      const taskTotal = taskStatusEntries.reduce(
+        (total, [, count]) => total + count,
+        0,
+      );
       return (
         <ChartCard
           title="Task distribution"
@@ -1302,12 +1680,40 @@ export function DashboardHome({ user }) {
           }
         >
           {taskStatusEntries.length ? (
-            <DonutChart
-              type="donut"
-              height={285}
-              series={taskStatusEntries.map(([, count]) => count)}
-              options={donutOptions}
-            />
+            <div className="grid min-h-[220px] min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+              <DonutChart
+                type="donut"
+                height={220}
+                series={taskStatusEntries.map(([, count]) => count)}
+                options={donutOptions}
+              />
+              <ul className="m-0 grid list-none gap-2 p-0">
+                {taskStatusEntries.map(([status, count]) => {
+                  const percentage = taskTotal
+                    ? Math.round((count / taskTotal) * 100)
+                    : 0;
+                  return (
+                    <li
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-xs"
+                      key={status}
+                    >
+                      <span className="flex min-w-0 items-center gap-2 text-text-secondary">
+                        <span
+                          aria-hidden="true"
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: taskChartColor(status) }}
+                        />
+                        <span className="truncate">{humanize(status)}</span>
+                      </span>
+                      <span className="whitespace-nowrap font-medium tabular-nums text-text-primary">
+                        {formatNumber(count)}{' '}
+                        <span className="font-normal text-muted">({percentage}%)</span>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           ) : (
             <EmptyState compact icon={ClipboardCheck}>
               No task data to chart.
@@ -1562,7 +1968,7 @@ export function DashboardHome({ user }) {
                           from: 1,
                           to: 2,
                           color: 'var(--color-primary-soft)',
-                          name: '1â€“2 entries',
+                          name: '1?2 entries',
                         },
                         {
                           from: 3,
@@ -1645,45 +2051,55 @@ export function DashboardHome({ user }) {
         {label}
       </Link>
     );
-    if (id === 'work')
+    if (id === 'work') {
+      const today = localDateKey(new Date());
+      const workRows = panels.work ?? [];
+      const tabs = [
+        { id: 'today', label: 'Today' },
+        { id: 'upcoming', label: 'Upcoming' },
+        { id: 'overdue', label: 'Overdue' },
+      ];
       return (
-        <Card
+        <DashboardModeCard
           key={id}
           title="My Work"
           icon={ClipboardCheck}
-          action={headerAction(
-            '/tasks?assigneeId=' + user.id,
-            'View all my tasks',
-          )}
+          className="self-start"
+          action={headerAction('/tasks?assigneeId=' + user.id, 'View all my tasks')}
+          tabs={tabs}
+          activeTab={workView}
+          onTabChange={setWorkView}
         >
-          <SmallList
-            rows={panels.work}
-            caption="Showing up to 8 tasks"
-            scope="Client and project · always assigned to you"
-            empty="No tasks assigned in your scope."
-            render={(item) => (
-              <RowLink
-                key={item.id}
-                item={item}
-                to={recordPath(item, 'tasks')}
-                icon={ClipboardCheck}
-                detail={`${humanize(item.status)} Â· ${item.dueAt ? showDate(item.dueAt) : 'No deadline'}`}
-                badge={
-                  item.overdue
-                    ? { label: 'Overdue', tone: 'danger' }
-                    : item.priority
-                      ? {
-                          label: humanize(item.priority),
-                          tone:
-                            item.priority === 'urgent' ? 'danger' : 'neutral',
-                        }
-                      : null
-                }
+          {(tab) => {
+            const rows = workRows.filter((item) => {
+              const due = item.dueAt ? new Date(item.dueAt) : null;
+              const dueKey = due && !Number.isNaN(due.valueOf())
+                ? localDateKey(due)
+                : '';
+              if (tab === 'today') return dueKey === today;
+              if (tab === 'upcoming') return Boolean(dueKey && dueKey > today);
+              return Boolean(dueKey && dueKey < today);
+            });
+            const empty = {
+              today: 'No tasks are due today.',
+              upcoming: 'No upcoming tasks have a due date.',
+              overdue: 'No overdue tasks assigned to you.',
+            }[tab];
+            return (
+              <CompactRows
+                rows={rows}
+                limit={6}
+                caption={'Showing up to 6 of ' + rows.length + ' loaded tasks assigned to you.'}
+                empty={empty}
+                viewAll={'/tasks?assigneeId=' + user.id}
+                viewAllLabel="View all my tasks"
+                render={(item) => <CompactTaskRow item={item} />}
               />
-            )}
-          />
-        </Card>
+            );
+          }}
+        </DashboardModeCard>
       );
+    }
     if (id === 'allOpenTasks')
       return (
         <Card
@@ -1737,7 +2153,7 @@ export function DashboardHome({ user }) {
                 to={'/projects/' + item.id}
                 icon={FolderKanban}
                 statusBadge
-                detail={`${humanize(item.status)} Â· Deadline ${showDate(item.dueAt)}`}
+                detail={`${humanize(item.status)} ? Deadline ${showDate(item.dueAt)}`}
                 label={`${item.clientName ?? ''}${item.progress ? `, ${item.progress.completed}/${item.progress.total} milestones (${item.progress.percent}%)` : ''}${item.team?.length ? `, Team: ${item.team.join(', ')}` : ''}`}
               />
             )}
@@ -1774,6 +2190,8 @@ export function DashboardHome({ user }) {
         </Card>
       );
     if (id === 'actionCenter') {
+      const approvalCount = counts?.approvalsAwaitingAction ?? 0;
+      const requestCount = counts?.openRequests ?? 0;
       const tabs = [
         {
           id: 'attention',
@@ -1782,12 +2200,12 @@ export function DashboardHome({ user }) {
         },
         {
           id: 'approvals',
-          label: 'Approvals',
+          label: 'Approvals (' + formatNumber(approvalCount) + ')',
           enabled: can(user, 'approvals', 'view'),
         },
         {
           id: 'requests',
-          label: 'Requests',
+          label: 'Requests (' + formatNumber(requestCount) + ')',
           enabled: can(user, 'requests', 'view'),
         },
       ].filter((tab) => tab.enabled);
@@ -1812,6 +2230,7 @@ export function DashboardHome({ user }) {
           key={id}
           title="Action center"
           icon={AlertTriangle}
+          className="self-start"
           action={headerAction(...actionLink)}
           tabs={tabs}
           activeTab={activeTab}
@@ -1820,76 +2239,25 @@ export function DashboardHome({ user }) {
           {(tab) => {
             if (tab === 'approvals')
               return (
-                <SmallList
-                  rows={panels.approvals?.slice(0, 8)}
-                  caption="Showing up to 8 items"
-                  scope="Client and project"
-                  empty="No approvals are awaiting action."
-                  render={(item) => (
-                    <RowLink
-                      key={item.id}
-                      item={item}
-                      to={'/approvals?record=' + item.id}
-                      icon={BadgeCheck}
-                      statusBadge
-                      statusKey="stage"
-                      detail={`${humanize(item.stage)} · Updated ${showDate(item.updatedAt)}`}
-                      label={
-                        item.organizerName
-                          ? `Submitted by ${item.organizerName}`
-                          : ''
-                      }
-                    />
-                  )}
+                <ActionCenterTable
+                  kind="approvals"
+                  rows={panels.approvals}
+                  total={approvalCount}
                 />
               );
             if (tab === 'requests')
               return (
-                <SmallList
-                  rows={panels.requests?.slice(0, 8)}
-                  caption="Showing up to 8 items"
-                  scope="Client and project"
-                  empty="No open requests."
-                  render={(item) => (
-                    <RowLink
-                      key={item.id}
-                      item={item}
-                      to={'/requests?record=' + item.id}
-                      icon={LifeBuoy}
-                      detail={`${humanize(item.status)} · ${humanize(item.priority)} · ${item.dueAt ? showDate(item.dueAt) : 'No deadline'}`}
-                      label={item.ownerName ? `Owner: ${item.ownerName}` : ''}
-                      badge={{
-                        label: humanize(item.priority),
-                        tone: item.priority === 'urgent' ? 'danger' : 'neutral',
-                      }}
-                    />
-                  )}
+                <ActionCenterTable
+                  kind="requests"
+                  rows={panels.requests}
+                  total={requestCount}
                 />
               );
             return (
-              <SmallList
-                rows={panels.attention?.slice(0, 8)}
-                caption="Showing up to 8 items"
-                scope="Client and project; assignee applies to task items"
-                empty="No overdue or blocked work needs attention."
-                render={(item) => (
-                  <RowLink
-                    key={item.type + item.id}
-                    item={item}
-                    to={recordPath(item, 'tasks')}
-                    icon={AlertTriangle}
-                    detail={`${humanize(item.type)} · ${item.dueAt ? showDate(item.dueAt) : humanize(item.status)}`}
-                    badge={{
-                      label: item.overdue
-                        ? 'Overdue'
-                        : humanize(item.priority ?? item.status),
-                      tone:
-                        item.overdue || item.priority === 'urgent'
-                          ? 'danger'
-                          : 'warning',
-                    }}
-                  />
-                )}
+              <ActionCenterTable
+                kind="attention"
+                rows={panels.attention}
+                total={counts?.overdueItems ?? 0}
               />
             );
           }}
@@ -1898,33 +2266,16 @@ export function DashboardHome({ user }) {
     }
     if (id === 'schedule') {
       const tabs = [
-        {
-          id: 'calendar',
-          label: 'Calendar',
-          enabled: can(user, 'calendar', 'view'),
-        },
-        {
-          id: 'deadlines',
-          label: 'Deadlines',
-          enabled: can(user, 'tasks', 'view') || can(user, 'projects', 'view'),
-        },
-        {
-          id: 'meetings',
-          label: 'Meetings',
-          enabled: can(user, 'meetings', 'view'),
-        },
+        { id: 'calendar', label: 'Calendar', enabled: can(user, 'calendar', 'view') },
+        { id: 'deadlines', label: 'Deadlines', enabled: can(user, 'tasks', 'view') || can(user, 'projects', 'view') },
+        { id: 'meetings', label: 'Meetings', enabled: can(user, 'meetings', 'view') },
         {
           id: 'today',
           label: 'Today',
-          enabled:
-            can(user, 'calendar', 'view') ||
-            can(user, 'tasks', 'view') ||
-            can(user, 'projects', 'view') ||
-            can(user, 'meetings', 'view'),
+          enabled: can(user, 'calendar', 'view') || can(user, 'tasks', 'view') || can(user, 'projects', 'view') || can(user, 'meetings', 'view'),
         },
       ].filter((tab) => tab.enabled);
-      const activeTab =
-        tabs.find(({ id: tabId }) => tabId === scheduleView)?.id ?? tabs[0]?.id;
+      const activeTab = tabs.find(({ id: tabId }) => tabId === scheduleView)?.id ?? tabs[0]?.id;
       const todayTarget = can(user, 'calendar', 'view')
         ? '/calendar'
         : can(user, 'tasks', 'view')
@@ -1933,22 +2284,25 @@ export function DashboardHome({ user }) {
             ? '/projects'
             : '/meetings';
       const monthOffset = (calendarMonth.getDay() + 6) % 7;
-      const selectedDate = calendarDays.find(
-        (date) => calendarDateKey(date) === selectedCalendarDay,
-      );
-      const dayEvents = (date) => {
-        const start = new Date(
-          date.getFullYear(),
-          date.getMonth(),
-          date.getDate(),
-        );
+      const selectedDate = calendarDays.find((date) => calendarDateKey(date) === selectedCalendarDay);
+      const selectedEvents = selectedDate ? dayEvents(selectedDate) : [];
+      function dayEvents(date) {
+        const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
         const end = new Date(start);
         end.setDate(end.getDate() + 1);
-        return calendarEntries.filter(
-          (entry) =>
-            new Date(entry.startsAt) < end &&
-            new Date(entry.endsAt ?? entry.startsAt) >= start,
-        );
+        return calendarEntries
+          .filter((entry) => {
+            const eventStart = new Date(entry.startsAt ?? entry.dueAt);
+            const eventEnd = new Date(entry.endsAt ?? entry.startsAt ?? entry.dueAt);
+            return !Number.isNaN(eventStart.valueOf()) && eventStart < end && eventEnd >= start;
+          })
+          .sort((a, b) => new Date(a.startsAt ?? a.dueAt) - new Date(b.startsAt ?? b.dueAt));
+      }
+      const schedulePath = (entry) => {
+        const entryId = entry.id ?? entry._id;
+        if (entry.module === 'projects') return recordPath(entry, 'projects');
+        if (entry.module) return '/' + entry.module + '?record=' + entryId;
+        return recordPath(entry, 'calendar');
       };
       return (
         <DashboardModeCard
@@ -1965,126 +2319,91 @@ export function DashboardHome({ user }) {
           onTabChange={setScheduleView}
         >
           {(tab) => {
-            if (tab === 'deadlines')
+            if (tab === 'deadlines') {
+              const rows = panels.deadlines ?? [];
               return (
-                <SmallList
-                  rows={panels.deadlines?.slice(0, 8)}
-                  caption="Showing up to 8 deadlines"
-                  scope="Client, project, assignee and deadline date range"
+                <CompactRows
+                  rows={rows}
+                  limit={6}
+                  caption="Showing up to 6 deadlines ? selected date range applies only here"
                   empty="No deadlines in the selected period."
-                  viewAll={
-                    can(user, 'calendar', 'view')
-                      ? '/calendar'
-                      : can(user, 'tasks', 'view')
-                        ? '/tasks'
-                        : '/projects'
-                  }
+                  viewAll={can(user, 'calendar', 'view') ? '/calendar' : can(user, 'tasks', 'view') ? '/tasks' : '/projects'}
                   viewAllLabel="View all deadlines"
                   render={(item) => (
-                    <RowLink
-                      key={item.id}
-                      item={item}
+                    <CompactScheduleRow
+                      item={{ ...item, name: item.name ?? humanize(item.type), startsAt: item.dueAt }}
                       to={recordPath(item, 'tasks')}
-                      icon={CalendarClock}
-                      detail={`${humanize(item.type)} · ${showDate(item.dueAt)}`}
-                      label={[item.projectName, item.assigneeName]
-                        .filter(Boolean)
-                        .join(' / ')}
-                      badge={{
-                        label: humanize(item.status),
-                        tone: item.overdue ? 'danger' : 'warning',
-                      }}
                     />
                   )}
                 />
               );
-            if (tab === 'meetings')
+            }
+            if (tab === 'meetings') {
+              const rows = panels.meetings ?? [];
               return (
-                <SmallList
-                  rows={panels.meetings?.slice(0, 8)}
-                  caption="Showing up to 8 meetings"
-                  scope="Client and project · next 7 days"
+                <CompactRows
+                  rows={rows}
+                  limit={6}
+                  caption={'Showing ' + Math.min(rows.length, 6) + ' of ' + formatNumber(counts?.upcomingMeetings ?? rows.length) + ' meetings in the next 7 days.'}
                   empty="No upcoming meetings."
                   viewAll="/meetings"
                   viewAllLabel="View all meetings"
                   render={(item) => (
-                    <RowLink
-                      key={item.id}
-                      item={item}
-                      to={'/meetings?record=' + item.id}
-                      icon={CalendarClock}
-                      statusBadge
-                      detail={`${showDate(item.startsAt)} · ${humanize(item.status)}`}
-                      label={[
-                        item.projectName ?? item.clientName,
-                        item.organizerName,
-                        item.participantNames?.length
-                          ? `With ${item.participantNames.join(', ')}`
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' / ')}
+                    <CompactScheduleRow
+                      item={{ ...item, name: item.name ?? 'Meeting' }}
+                      to={'/meetings?record=' + (item.id ?? item._id)}
                     />
                   )}
                 />
               );
-            if (tab === 'today')
+            }
+            if (tab === 'today') {
+              const rows = [...(panels.today ?? [])].sort(
+                (a, b) => new Date(a.startsAt ?? a.dueAt ?? 0) - new Date(b.startsAt ?? b.dueAt ?? 0),
+              );
               return (
-                <SmallList
-                  rows={panels.today?.slice(0, 8)}
-                  caption="Showing up to 8 items"
-                  scope="Client and project"
+                <CompactRows
+                  rows={rows}
+                  limit={6}
+                  caption={'Showing up to 6 of ' + rows.length + ' loaded items for today.'}
                   empty="Nothing scheduled for today."
                   viewAll={todayTarget}
                   viewAllLabel="View full schedule"
                   render={(item) => (
-                    <RowLink
-                      key={item.id}
-                      item={item}
-                      to={recordPath(item, 'tasks')}
-                      icon={CalendarClock}
-                      detail={`${humanize(item.type)} · ${showDate(item.startsAt ?? item.dueAt)}`}
+                    <CompactScheduleRow
+                      item={{ ...item, name: item.name ?? humanize(item.type) }}
+                      to={schedulePath(item)}
                     />
                   )}
                 />
               );
+            }
             if (calendarResource.error)
               return (
                 <Alert tone="error">
                   {calendarResource.error}{' '}
-                  <button
-                    type="button"
-                    className="font-semibold underline"
-                    onClick={() => setRevision((value) => value + 1)}
-                  >
+                  <button type="button" className="font-semibold underline" onClick={() => setRevision((value) => value + 1)}>
                     Retry
                   </button>
                 </Alert>
               );
-            if (calendarResource.pending)
-              return <Skeleton className="h-48 w-full" />;
+            if (calendarResource.pending) return <Skeleton className="h-48 w-full" />;
             return (
-              <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
+              <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                 <div className="min-w-0">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <p className="font-medium text-text-primary">
-                      {calendarMonth.toLocaleDateString(undefined, {
-                        month: 'long',
-                        year: 'numeric',
-                      })}
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="m-0 text-sm font-semibold text-text-primary">
+                      {calendarMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
                     </p>
                     <div className="flex gap-1">
                       <Button
                         type="button"
                         variant="quiet"
+                        className="!h-8 !min-h-8 !w-8 !p-0"
                         icon={ChevronLeft}
                         aria-label="Previous month"
                         onClick={() => {
-                          const previous = new Date(
-                            calendarMonth.getFullYear(),
-                            calendarMonth.getMonth() - 1,
-                            1,
-                          );
+                          const previous = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1);
                           setCalendarMonth(previous);
                           setSelectedCalendarDay(calendarDateKey(previous));
                         }}
@@ -2092,92 +2411,71 @@ export function DashboardHome({ user }) {
                       <Button
                         type="button"
                         variant="quiet"
+                        className="!h-8 !min-h-8 !w-8 !p-0"
                         icon={ChevronRight}
                         aria-label="Next month"
                         onClick={() => {
-                          const next = new Date(
-                            calendarMonth.getFullYear(),
-                            calendarMonth.getMonth() + 1,
-                            1,
-                          );
+                          const next = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1);
                           setCalendarMonth(next);
                           setSelectedCalendarDay(calendarDateKey(next));
                         }}
                       />
                     </div>
                   </div>
-                  <div
-                    className="grid grid-cols-7 gap-1 text-center text-xs"
-                    aria-label="Calendar days"
-                  >
-                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(
-                      (day) => (
-                        <span className="py-1 text-muted" key={day}>
-                          {day}
-                        </span>
-                      ),
-                    )}
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px]" aria-label="Calendar days">
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+                      <span className="py-1 font-medium text-muted" key={day}>{day}</span>
+                    ))}
                     {Array.from({ length: monthOffset }, (_, index) => (
                       <span aria-hidden="true" key={'blank-' + index} />
                     ))}
                     {calendarDays.map((date) => {
                       const key = calendarDateKey(date);
                       const events = dayEvents(date);
+                      const selected = key === selectedCalendarDay;
+                      const isToday = key === localDateKey(new Date());
+                      const eventColors = [...new Set(events.map((event) => scheduleTypeStyle(event.type).bar))].slice(0, 3);
                       return (
                         <button
                           key={key}
                           type="button"
-                          aria-label={`${date.toLocaleDateString(undefined, { dateStyle: 'full' })}, ${events.length} events`}
-                          aria-pressed={key === selectedCalendarDay}
+                          aria-label={date.toLocaleDateString(undefined, { dateStyle: 'full' }) + ', ' + events.length + ' events'}
+                          aria-pressed={selected}
                           onClick={() => setSelectedCalendarDay(key)}
-                          className={`relative grid min-h-9 place-items-center rounded-lg text-sm focus-visible:outline-2 focus-visible:outline-primary ${key === selectedCalendarDay ? 'bg-primary text-white' : 'text-text-primary hover:bg-page'}`}
+                          className={'relative grid min-h-9 place-items-center rounded-md border text-xs tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-primary ' + (selected ? 'border-primary bg-primary font-semibold text-white' : isToday ? 'border-warning bg-warning-soft text-text-primary' : 'border-transparent text-text-primary hover:bg-page')}
                         >
                           {date.getDate()}
                           {events.length > 0 && (
-                            <span
-                              aria-hidden="true"
-                              className={`absolute bottom-1 h-1 w-1 rounded-full ${key === selectedCalendarDay ? 'bg-white' : 'bg-primary'}`}
-                            />
+                            <span aria-hidden="true" className="absolute bottom-0.5 flex items-center gap-0.5">
+                              {eventColors.map((color, index) => (
+                                <span key={index} className={'h-1 w-1 rounded-full ' + (selected ? 'bg-white' : color)} />
+                              ))}
+                              {events.length > 3 && <span className={'text-[8px] leading-none ' + (selected ? 'text-white' : 'text-muted')}>+{events.length - 3}</span>}
+                            </span>
                           )}
                         </button>
                       );
                     })}
                   </div>
                 </div>
-                <div className="min-w-0 border-t border-border pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-                  <p className="mb-2 text-xs font-medium text-text-secondary">
-                    {selectedDate?.toLocaleDateString(undefined, {
-                      dateStyle: 'full',
-                    }) ?? 'Selected day'}
-                  </p>
-                  <SmallList
-                    rows={dayEvents(selectedDate ?? new Date()).slice(0, 8)}
-                    caption="Showing up to 8 events"
+                <div className="min-w-0 border-t border-border pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <p className="m-0 text-xs font-semibold text-text-primary">
+                      {selectedDate?.toLocaleDateString(undefined, { dateStyle: 'full' }) ?? 'Selected day'}
+                    </p>
+                    <Badge tone="neutral">{selectedEvents.length} items</Badge>
+                  </div>
+                  <CompactRows
+                    rows={selectedEvents}
+                    limit={6}
+                    caption={'Showing ' + Math.min(selectedEvents.length, 6) + ' of ' + selectedEvents.length + ' items ? client and project filters apply.'}
                     empty="No events on this day."
-                    scope="Client and project"
-                    compactEmpty
                     viewAll="/calendar"
                     viewAllLabel="View all calendar items"
                     render={(entry) => (
-                      <RowLink
-                        key={entry.eventKey ?? entry.id + entry.type}
-                        item={{
-                          ...entry,
-                          name: entry.name ?? humanize(entry.type),
-                        }}
-                        to={
-                          entry.module === 'projects'
-                            ? recordPath(entry, 'projects')
-                            : '/' + entry.module + '?record=' + entry.id
-                        }
-                        icon={CalendarClock}
-                        detail={`${humanize(entry.type)} · ${showDate(entry.startsAt)}`}
-                        badge={{
-                          label: entry.overdue
-                            ? 'Overdue'
-                            : humanize(entry.status ?? 'scheduled'),
-                          tone: entry.overdue ? 'danger' : 'neutral',
-                        }}
+                      <CompactScheduleRow
+                        item={{ ...entry, name: entry.name ?? humanize(entry.type) }}
+                        to={schedulePath(entry)}
                       />
                     )}
                   />
@@ -2211,11 +2509,11 @@ export function DashboardHome({ user }) {
                   key={item.id}
                   item={{
                     ...item,
-                    name: `${humanize(item.action)} Â· ${humanize(item.module)}`,
+                    name: `${humanize(item.action)} ? ${humanize(item.module)}`,
                   }}
                   to={to}
                   icon={Activity}
-                  detail={`${item.actor} Â· ${showDate(item.createdAt)}`}
+                  detail={`${item.actor} ? ${showDate(item.createdAt)}`}
                 />
               );
             }}
@@ -2232,23 +2530,33 @@ export function DashboardHome({ user }) {
     day: 'numeric',
   });
   return (
-    <div className="grid gap-5">
-      <header className="flex flex-wrap items-start justify-between gap-4">
+    <div className="grid gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">
+          <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">
             Workspace overview
           </p>
-          <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-text-primary">
+          <h1 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-text-primary">
             Dashboard
           </h1>
-          <p className="mt-1 text-sm text-text-secondary">
+          <p className="mt-0.5 text-sm text-text-secondary">
             Welcome back, {user.name}. Here is the work across your authorized
             scope.
           </p>
-          <p className="mt-1 text-xs text-muted">
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
             {currentDate}
-            {updatedAt &&
-              ` Â· Updated ${updatedAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}
+            {updatedAt && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Updated{' '}
+                  {updatedAt.toLocaleTimeString(undefined, {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -2321,10 +2629,10 @@ export function DashboardHome({ user }) {
       {dashboard.pending && (
         <section
           aria-label="Dashboard loading"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6"
         >
-          {Array.from({ length: 8 }, (_, index) => (
-            <Skeleton key={index} className="h-28 w-full" />
+          {Array.from({ length: 6 }, (_, index) => (
+            <Skeleton key={index} className="h-[118px] w-full" />
           ))}
         </section>
       )}
@@ -2332,26 +2640,23 @@ export function DashboardHome({ user }) {
         <>
           <section
             aria-label="Workspace summary"
-            className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-6"
+            className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6"
           >
-            {statCards.map(([label, value, Icon, tone, note]) => (
-              <Link
+            {statCards.map(([label, value, Icon, tone, note, , secondary]) => (
+              <DashboardKpiCard
                 key={label}
+                label={label}
+                value={formatNumber(value)}
+                icon={Icon}
+                tone={tone}
+                note={note}
+                secondary={secondary}
                 to={
                   label === 'Assigned to me'
                     ? '/tasks?assigneeId=' + user.id
                     : statLink(label)
                 }
-                className="rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              >
-                <StatCard
-                  label={label}
-                  value={formatNumber(value)}
-                  icon={Icon}
-                  tone={tone}
-                  note={note}
-                />
-              </Link>
+              />
             ))}
           </section>
 
@@ -2388,7 +2693,7 @@ export function DashboardHome({ user }) {
           {actualWidgetOrder.length > 0 && (
             <section
               aria-label="Operational overview"
-              className={`grid min-w-0 gap-4 ${widgets.length > 1 ? 'xl:grid-cols-2' : ''}`}
+              className={`grid min-w-0 items-start gap-4 ${widgets.length > 1 ? 'xl:grid-cols-2' : ''}`}
             >
               {actualWidgetOrder.map(widgetFor)}
             </section>
@@ -2430,8 +2735,8 @@ export function DashboardHome({ user }) {
                           {milestone.name}
                         </Link>
                         <p className="mt-1 text-xs text-muted">
-                          {milestone.projectName} Â· {showDate(milestone.dueAt)}{' '}
-                          Â· {humanize(milestone.status)}
+                          {milestone.projectName} ? {showDate(milestone.dueAt)}{' '}
+                          ? {humanize(milestone.status)}
                         </p>
                       </li>
                     ))}
@@ -2537,29 +2842,7 @@ export function DashboardHome({ user }) {
                         }))
                       }
                   >
-                    <span className="hidden">{widgetLabels[id]}</span>
-                    <Button
-                      type="button"
-                      variant="quiet"
-                      aria-label={`Move ${widgetLabels[id]} up`}
-                      disabled={draftPreferences.widgetOrder.indexOf(id) <= 0}
-                      onClick={() => moveWidget(id, -1)}
-                    >
-                      â†‘
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="quiet"
-                      aria-label={`Move ${widgetLabels[id]} down`}
-                      disabled={
-                        draftPreferences.widgetOrder.indexOf(id) >=
-                        draftPreferences.widgetOrder.length - 1
-                      }
-                      onClick={() => moveWidget(id, 1)}
-                    >
-                      â†“
-                    </Button>
-                  </SortableWidgetOption>
+                    </SortableWidgetOption>
                 ))}
                   </SortableContext>
                 </DndContext>
@@ -2627,7 +2910,7 @@ export function DashboardHome({ user }) {
                   disabled={saving}
                   onClick={() => savePreferences(draftPreferences)}
                 >
-                  {saving ? 'Savingâ€¦' : 'Save layout'}
+                  {saving ? 'Saving?' : 'Save layout'}
                 </Button>
               </div>
             </footer>

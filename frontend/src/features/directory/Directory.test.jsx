@@ -140,14 +140,14 @@ function renderDashboard(account = user) {
   );
 }
 
-it('uses a responsive four-column desktop summary and renders backend KPI totals', async () => {
+it('uses the compact responsive KPI grid and renders backend totals', async () => {
   const { container } = renderDashboard();
   expect(
     await screen.findByRole('heading', { name: 'Dashboard' }),
   ).toBeInTheDocument();
   expect(
     container.querySelector('[aria-label="Workspace summary"]'),
-  ).toHaveClass('grid-cols-1', 'sm:grid-cols-2', 'xl:grid-cols-4');
+  ).toHaveClass('grid-cols-1', 'sm:grid-cols-2', 'lg:grid-cols-3', '2xl:grid-cols-6');
   for (const metric of [
     'Active clients',
     'Active projects',

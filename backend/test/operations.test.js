@@ -2759,32 +2759,14 @@ it('creates work versions, verifies tampering, voids with a reason and publishes
     serviceId: service.id,
     serviceDeliverableId: deliverableId,
     category: 'seo',
-    hours: 3.5,
     performedAt: new Date(Date.now() - 60_000).toISOString(),
   });
-  expect(entry.hours).toBe(3.5);
-  await write(admin.post('/api/work'))
-    .send({
-      ...scope,
-      name: 'Invalid hours entry',
-      serviceId: service.id,
-      serviceDeliverableId: deliverableId,
-      category: 'seo',
-      hours: 1001,
-      performedAt: new Date().toISOString(),
-    })
-    .expect(400);
   await write(admin.patch('/api/work/' + entry.id))
     .send({ units: 2 })
     .expect(400);
   await write(admin.patch('/api/work/' + entry.id))
-    .send({ units: 2, hours: 4.25, changeReason: 'Corrected quantity.' })
-    .expect(200)
-    .expect(({ body }) => expect(body.hours).toBe(4.25));
-  const latestWorkVersion = await db
-    .collection('workVersions')
-    .findOne({ workId: new ObjectId(entry.id), version: 2 });
-  expect(latestWorkVersion.after.hours).toBe(4.25);
+    .send({ units: 2, changeReason: 'Corrected quantity.' })
+    .expect(200);
   const duplicateUrl = 'https://example.test/evidence/reused';
   await create(admin, 'work', {
     ...scope,

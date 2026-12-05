@@ -15,7 +15,7 @@ export function DashboardModeCard({
   return (
     <Card title={title} icon={icon} action={action} className={className}>
       <div
-        className="mb-4 flex flex-wrap gap-1 border-b border-border"
+        className="mb-3 flex min-w-0 gap-0.5 overflow-x-auto border-b border-border"
         role="tablist"
         aria-label={`${title} views`}
       >
@@ -28,7 +28,7 @@ export function DashboardModeCard({
             aria-selected={selected.id === id}
             aria-controls={`${title.toLowerCase().replaceAll(' ', '-')}-panel`}
             onClick={() => onTabChange(id)}
-            className={`min-h-10 border-b-2 px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary ${selected.id === id ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'}`}
+            className={`min-h-9 shrink-0 border-b-2 px-2.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-primary sm:text-sm ${selected.id === id ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'}`}
           >
             {label}
           </button>

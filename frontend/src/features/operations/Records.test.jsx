@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import api from '../../api/client.js';
-import { Records } from './Records.jsx';
+import { RecordDetails, Records } from './Records.jsx';
 import { ApprovalActions, WorkActions } from './Workflows.jsx';
+import { ConfirmationHost } from '../../components/ui.jsx';
 
 vi.mock('../../api/client.js', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -162,6 +163,46 @@ it('shows work as internal until a role with sharing permission publishes it', a
   expect(api.post).toHaveBeenCalledWith('/work/work-entry/sharing', {
     shared: true,
   });
+});
+
+it('confirms before closing a work-entry edit with unsaved changes', async () => {
+  const user = userEvent.setup();
+  api.get.mockResolvedValue({ data: [] });
+  render(
+    <>
+      <ConfirmationHost />
+      <RecordDetails
+        collection="work"
+        record={{
+          id: 'work-entry',
+          name: 'SEO delivery',
+          clientId: 'client',
+          projectId: 'project',
+          performedAt: '2026-12-04T10:00:00.000Z',
+          hours: 2,
+          units: 1,
+          category: 'seo',
+        }}
+        user={{ id: 'editor', permissions: { work: ['view', 'edit'] } }}
+        refresh={() => {}}
+      />
+    </>,
+  );
+
+  await user.click(screen.getByRole('button', { name: 'Edit' }));
+  const editDialog = await screen.findByRole('dialog', {
+    name: 'Edit work entry',
+  });
+  await user.type(within(editDialog).getAllByRole('textbox')[0], ' corrected');
+  await user.click(within(editDialog).getByRole('button', { name: 'Cancel' }));
+
+  const confirmation = await screen.findByRole('dialog', {
+    name: 'Discard changes?',
+  });
+  await user.click(
+    within(confirmation).getByRole('button', { name: 'Cancel' }),
+  );
+  expect(editDialog).toBeInTheDocument();
 });
 
 it('lets permitted staff record an external client approval with a note', async () => {

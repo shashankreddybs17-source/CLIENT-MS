@@ -27,6 +27,8 @@ import {
   TableDensityToggle,
   Pagination,
   StatCard,
+  focusFirstInvalidField,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import WorkTrendChart from './WorkTrendChart.jsx';
@@ -90,6 +92,8 @@ export function RecordEditor({
   onSaved,
   initialValues = {},
   compactWork = false,
+  closeAfterSave = close,
+  onDirtyChange,
 }) {
   const preset = modules[collection];
   const module = preset.module ?? collection;
@@ -140,6 +144,12 @@ export function RecordEditor({
         return { ...descriptor, label: 'Work date', type: 'date' };
       if (descriptor.name === 'description')
         return { ...descriptor, label: 'Additional notes' };
+      if (descriptor.name === 'hours')
+        return {
+          ...descriptor,
+          max: 24,
+          ...(compactWork && !editing && { required: true }),
+        };
       return descriptor;
     });
   const lookups = useLookups(
@@ -148,8 +158,23 @@ export function RecordEditor({
     user,
     fields.map(({ source }) => source),
   );
-  const action = useAction(refresh);
   const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const action = useAction(refresh, (failure) => {
+    const message = failure.response?.data?.message ?? '';
+    const field = message.match(/^([\w.]+):\s*(.+)$/);
+    if (
+      failure.response?.data?.code === 'INVALID_INPUT' &&
+      field &&
+      fields.some(({ name }) => name === field[1])
+    ) {
+      const next = { [field[1]]: field[2] };
+      setFieldErrors(next);
+      requestAnimationFrame(() =>
+        focusFirstInvalidField(editorForm.current, next),
+      );
+    }
+  });
   const [conflictCheck, setConflictCheck] = useState(null);
   const [pendingConflictSave, setPendingConflictSave] = useState(null);
   const [checkingConflicts, setCheckingConflicts] = useState(false);
@@ -178,7 +203,7 @@ export function RecordEditor({
       ({ data }) => {
         if (!editing) onCreated?.(data.id);
         else onSaved?.(data);
-        close();
+        closeAfterSave();
       },
     );
   }
@@ -249,15 +274,34 @@ export function RecordEditor({
 
   function submit(event) {
     event.preventDefault();
+    if (action.busy || checkingConflicts) return;
     let body;
     try {
       body = formValues(event.currentTarget, fields);
       if (collection === 'work' && body.performedAt)
         body.performedAt = new Date(body.performedAt).toISOString();
       setFormError('');
+      setFieldErrors({});
     } catch (error) {
       setFormError(error.message);
       return;
+    }
+    if (collection === 'work' && compactWork && !editing) {
+      const errors = {};
+      if (!String(body.name ?? '').trim())
+        errors.name = 'Work summary is required.';
+      else if (String(body.name).trim().length > 120)
+        errors.name = 'Work summary must be 120 characters or fewer.';
+      if (!body.performedAt) errors.performedAt = 'Work date is required.';
+      if (!Number.isFinite(body.hours) || body.hours < 0.01)
+        errors.hours = 'Hours must be greater than zero.';
+      else if (body.hours > 24)
+        errors.hours = 'Hours cannot exceed 24 for one work entry.';
+      if (Object.keys(errors).length) {
+        setFieldErrors(errors);
+        focusFirstInvalidField(event.currentTarget, errors);
+        return;
+      }
     }
     if (!editing) Object.assign(body, initialValues);
     void checkAndSave(body);
@@ -327,7 +371,22 @@ export function RecordEditor({
           {editing ? 'Edit ' + preset.singular : 'Create ' + preset.singular}
         </h2>
       )}
-      <form ref={editorForm} className="grid gap-4" onSubmit={submit}>
+      <form
+        ref={editorForm}
+        className="grid gap-4"
+        noValidate={collection === 'work' && compactWork && !editing}
+        onSubmit={submit}
+        onChange={(event) => {
+          onDirtyChange?.(true);
+          const name = event.target?.name;
+          if (name && fieldErrors[name])
+            setFieldErrors((current) => {
+              const next = { ...current };
+              delete next[name];
+              return next;
+            });
+        }}
+      >
         {collection === 'work' && categoryResource.pending && (
           <Notice>Loading delivery categories…</Notice>
         )}
@@ -344,6 +403,7 @@ export function RecordEditor({
                 )}
                 record={values}
                 lookups={lookups}
+                errors={fieldErrors}
                 className="grid gap-3 sm:grid-cols-2"
               />
               <details className="rounded-xl border border-border bg-page/50 p-3.5">
@@ -359,6 +419,7 @@ export function RecordEditor({
                   )}
                   record={values}
                   lookups={lookups}
+                  errors={fieldErrors}
                   onFieldChange={(name, value) => {
                     if (name === 'category') {
                       setSelectedCategory(value);
@@ -537,6 +598,7 @@ export function RecordDetails({
   clear,
 }) {
   const [editing, setEditing] = useState(false);
+  const [editingDirty, setEditingDirty] = useState(false);
   const preset = modules[collection];
   const module = preset.module ?? collection;
   const scope = scopeOf(record);
@@ -553,6 +615,19 @@ export function RecordDetails({
   const canEdit = can(user, module, 'edit') && !preset.noEdit && ownsMeeting;
   const canArchive =
     can(user, module, 'delete') && !preset.noArchive && ownsMeeting;
+  async function closeEdit() {
+    if (editingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard changes?',
+        message: `Your unsaved ${preset.singular.toLowerCase()} changes will be lost.`,
+        confirmLabel: 'Discard changes',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setEditingDirty(false);
+    setEditing(false);
+  }
   return (
     <>
       <Card className="grid gap-4">
@@ -570,7 +645,7 @@ export function RecordDetails({
               <Button
                 variant="secondary"
                 type="button"
-                onClick={() => setEditing((value) => !value)}
+                onClick={() => setEditing(true)}
               >
                 Edit
               </Button>
@@ -645,7 +720,7 @@ export function RecordDetails({
       <Modal
         title={'Edit ' + preset.singular}
         open={editing}
-        onClose={() => setEditing(false)}
+        onClose={closeEdit}
         width="max-w-4xl"
       >
         {editing && (
@@ -656,8 +731,12 @@ export function RecordDetails({
             record={record}
             user={user}
             refresh={refresh}
-            close={() => setEditing(false)}
-            compactWork={collection === 'work'}
+            close={closeEdit}
+            closeAfterSave={() => {
+              setEditingDirty(false);
+              setEditing(false);
+            }}
+            onDirtyChange={setEditingDirty}
           />
         )}
       </Modal>
