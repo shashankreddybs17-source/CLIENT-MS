@@ -14,10 +14,55 @@ import { ProjectDirectory } from './ProjectDirectory.jsx';
 import { ProjectProfile } from './ProjectProfile.jsx';
 
 vi.mock('../../api/client.js', () => ({
-  default: { get: vi.fn(), patch: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), patch: vi.fn(), post: vi.fn(), delete: vi.fn() },
   errorMessage: (error) =>
     error.response?.data?.message ?? 'Could not load the project.',
 }));
+
+it('archives selected projects through the scoped project endpoint', async () => {
+  const user = userEvent.setup();
+  api.get.mockImplementation(async (path) => {
+    if (path === '/projects/options')
+      return { data: { clients: [], staff: [], services: [] } };
+    if (path === '/projects/portfolio') return { data: { total: 1 } };
+    if (path.startsWith('/projects/directory'))
+      return {
+        data: {
+          items: [
+            { id: 'project-1', name: 'Scoped project', status: 'active' },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 20,
+        },
+      };
+    return { data: [] };
+  });
+  api.delete.mockResolvedValue({
+    data: { id: 'project-1', archivedAt: 'now' },
+  });
+  render(
+    <MemoryRouter initialEntries={['/projects']}>
+      <ConfirmationHost />
+      <ProjectDirectory
+        user={{ permissions: { projects: ['view', 'delete'] } }}
+      />
+    </MemoryRouter>,
+  );
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Select Scoped project' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Archive selected' }));
+  const confirmation = await screen.findByRole('dialog', {
+    name: 'Archive project?',
+  });
+  await user.click(
+    within(confirmation).getByRole('button', { name: 'Archive' }),
+  );
+  await waitFor(() =>
+    expect(api.delete).toHaveBeenCalledWith('/projects/project-1'),
+  );
+});
 
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
@@ -99,6 +144,10 @@ it('creates a task from the project with locked project scope and refreshes the 
   await user.type(
     within(dialog).getByRole('textbox', { name: 'Task title' }),
     'Prepare launch plan',
+  );
+  await user.type(
+    within(dialog).getByRole('textbox', { name: 'Description' }),
+    'Prepare the launch plan for review.',
   );
   await user.click(within(dialog).getByRole('button', { name: 'Create task' }));
   await waitFor(() =>

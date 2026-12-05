@@ -1317,7 +1317,7 @@ export function ProjectProfile({ user }) {
               onCreated={() => {
                 setCreatingTask(false);
                 refresh();
-                setParams({});
+                setParams({ tab: 'tasks' });
               }}
             />
           )}

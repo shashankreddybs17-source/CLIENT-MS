@@ -60,41 +60,44 @@ export function Field({ label, children, hint, error, required = false }) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
-  let control = children;
-  if (isValidElement(children)) {
+  const childItems = Children.toArray(children);
+  const controlIndex = childItems.findIndex(isValidElement);
+  const primaryChild = childItems[controlIndex];
+  let control = primaryChild;
+  if (isValidElement(primaryChild)) {
     const Component =
-      children.type === 'select'
+      primaryChild.type === 'select'
         ? Select
-        : children.type === 'textarea'
+        : primaryChild.type === 'textarea'
           ? Textarea
-          : children.type === 'input'
+          : primaryChild.type === 'input'
             ? Input
             : null;
     if (Component) {
-      const multiple = Boolean(children.props.multiple);
-      control = cloneElement(children, {
-        id: children.props.id ?? id,
-        required: children.props.required ?? required,
-        'aria-invalid': error ? true : children.props['aria-invalid'],
+      const multiple = Boolean(primaryChild.props.multiple);
+      control = cloneElement(primaryChild, {
+        id: primaryChild.props.id ?? id,
+        required: primaryChild.props.required ?? required,
+        'aria-invalid': error ? true : primaryChild.props['aria-invalid'],
         'aria-describedby':
           [
-            children.props['aria-describedby'],
+            primaryChild.props['aria-describedby'],
             hint ? hintId : null,
             error ? errorId : null,
           ]
             .filter(Boolean)
             .join(' ') || undefined,
-        className: `${children.props.className ?? ''} ${multiple ? 'min-h-28' : ''}`,
+        className: `${primaryChild.props.className ?? ''} ${multiple ? 'min-h-28' : ''}`,
       });
       control = <Component {...control.props} />;
     } else {
-      control = cloneElement(children, {
-        id: children.props.id ?? id,
-        required: children.props.required ?? required,
-        'aria-invalid': error ? true : children.props['aria-invalid'],
+      control = cloneElement(primaryChild, {
+        id: primaryChild.props.id ?? id,
+        required: primaryChild.props.required ?? required,
+        'aria-invalid': error ? true : primaryChild.props['aria-invalid'],
         'aria-describedby':
           [
-            children.props['aria-describedby'],
+            primaryChild.props['aria-describedby'],
             hint ? hintId : null,
             error ? errorId : null,
           ]
@@ -103,15 +106,21 @@ export function Field({ label, children, hint, error, required = false }) {
       });
     }
   }
+  const content =
+    controlIndex >= 0 && childItems.length > 1
+      ? childItems.map((child, index) =>
+          index === controlIndex ? control : child,
+        )
+      : control;
   return (
     <div className="grid min-w-0 gap-1.5 text-sm">
       <label
-        className={`font-medium text-text-primary ${children?.props?.required || required ? "after:ml-1 after:text-danger after:content-['*']" : ''}`}
+        className={`font-medium text-text-primary ${primaryChild?.props?.required || required ? "after:ml-1 after:text-danger after:content-['*']" : ''}`}
         htmlFor={control?.props?.id ?? id}
       >
         {label}
       </label>
-      {control}
+      {content}
       {hint && (
         <small id={hintId} className="text-xs text-text-secondary">
           {hint}
@@ -1545,6 +1554,8 @@ export function DataTableFooter({
   onPageChange,
   onPageSizeChange,
   itemName = 'items',
+  pageSizes = [5, 10, 20, 50],
+  showPageSize = true,
 }) {
   const id = useId();
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -1556,22 +1567,29 @@ export function DataTableFooter({
         Showing {start}–{end} of {total} {itemName}
       </span>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-2" htmlFor={`${id}-page-size`}>
-          Rows per page
-          <Select
-            id={`${id}-page-size`}
-            aria-label="Rows per page"
-            value={pageSize}
-            onChange={(event) => onPageSizeChange?.(Number(event.target.value))}
-            className="min-h-8 w-20 py-1 text-xs"
+        {showPageSize && (
+          <label
+            className="flex items-center gap-2"
+            htmlFor={`${id}-page-size`}
           >
-            {[5, 10, 20, 50].map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </Select>
-        </label>
+            Rows per page
+            <Select
+              id={`${id}-page-size`}
+              aria-label="Rows per page"
+              value={pageSize}
+              onChange={(event) =>
+                onPageSizeChange?.(Number(event.target.value))
+              }
+              className="min-h-8 w-20 py-1 text-xs"
+            >
+              {pageSizes.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
         <Pagination
           page={page}
           pages={pages}

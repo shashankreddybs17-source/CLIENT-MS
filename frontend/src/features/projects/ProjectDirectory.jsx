@@ -20,6 +20,8 @@ import {
   FilterSelect,
   TableDensityToggle,
   Card,
+  DataTableFooter,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -57,6 +59,11 @@ export function ProjectDirectory({ user }) {
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const [managingTemplates, setManagingTemplates] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+  const [archiveMessage, setArchiveMessage] = useState('');
   const [view, setView] = useState('list');
   const [density, setDensity] = useState('compact');
   const [showColumns, setShowColumns] = useState(false);
@@ -100,11 +107,12 @@ export function ProjectDirectory({ user }) {
         !(key === 'sort' && value === 'name'),
     ),
   );
-  const resource = useResource('/projects/directory?' + apiQuery);
-  const portfolio = useResource('/projects/portfolio');
-  const options = useResource('/projects/options');
+  const resource = useResource('/projects/directory?' + apiQuery, revision);
+  const portfolio = useResource('/projects/portfolio', revision);
+  const options = useResource('/projects/options', revision);
   const templates = useResource(
     can(user, 'projects', 'templates.view') ? '/projects/templates' : null,
+    revision,
   );
   const action = useAction();
   const { items, total } = resource.data ?? {};
@@ -112,6 +120,7 @@ export function ProjectDirectory({ user }) {
   const activeTab = params.get('tab') ?? 'all';
 
   function change(values) {
+    setSelectedIds(new Set());
     const next = { ...filters, page: 1, ...values };
     setParams(
       Object.fromEntries(
@@ -130,6 +139,7 @@ export function ProjectDirectory({ user }) {
   }
 
   function changeTab(tab) {
+    setSelectedIds(new Set());
     const next = { ...filters, page: 1 };
     if (tab === 'mine') {
       next.staffId = user?.id ?? '';
@@ -169,6 +179,41 @@ export function ProjectDirectory({ user }) {
     );
     if (tab !== 'all') query.tab = tab;
     setParams(query);
+  }
+
+  async function archiveProjects(ids) {
+    if (!can(user, 'projects', 'delete') || !ids.length || archiveBusy) return;
+    const confirmed = await requestConfirmation({
+      title:
+        ids.length === 1 ? 'Archive project?' : 'Archive selected projects?',
+      message:
+        ids.length === 1
+          ? 'This project will be archived and removed from active project lists.'
+          : `${ids.length} projects will be archived and removed from active project lists.`,
+      confirmLabel: 'Archive',
+    });
+    if (!confirmed) return;
+    setArchiveBusy(true);
+    setArchiveError('');
+    setArchiveMessage('');
+    const results = await Promise.allSettled(
+      ids.map((id) => api.delete(`/projects/${encodeURIComponent(id)}`)),
+    );
+    const succeeded = results.filter(
+      (result) => result.status === 'fulfilled',
+    ).length;
+    const failed = results.length - succeeded;
+    setArchiveBusy(false);
+    setSelectedIds(new Set());
+    setRevision((value) => value + 1);
+    if (failed)
+      setArchiveError(
+        `${failed} project${failed === 1 ? '' : 's'} could not be archived. Check access and retry.`,
+      );
+    if (succeeded)
+      setArchiveMessage(
+        `${succeeded} project${succeeded === 1 ? '' : 's'} archived.`,
+      );
   }
 
   const stats = [
@@ -629,7 +674,9 @@ export function ProjectDirectory({ user }) {
           onClose={() => setManagingTemplates(false)}
         />
       </Modal>
-      <Notice error={resource.error || options.error} />
+      <Notice error={resource.error || options.error || archiveError}>
+        {archiveMessage}
+      </Notice>
       {resource.pending && (
         <Card className="grid gap-3" aria-label="Loading projects">
           <div className="h-5 animate-pulse rounded bg-primary-soft" />
@@ -645,9 +692,57 @@ export function ProjectDirectory({ user }) {
           action={<TableDensityToggle value={density} onChange={setDensity} />}
           className="shadow-sm"
         >
+          {selectedIds.size > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-page/60 p-3">
+              <span className="mr-auto text-sm font-medium text-text-primary">
+                {selectedIds.size} project
+                {selectedIds.size === 1 ? '' : 's'} selected on this page
+              </span>
+              {can(user, 'projects', 'delete') && (
+                <Button
+                  variant="danger"
+                  type="button"
+                  disabled={archiveBusy}
+                  onClick={() => archiveProjects([...selectedIds])}
+                >
+                  {archiveBusy ? 'Archiving…' : 'Archive selected'}
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+              >
+                Clear selection
+              </Button>
+            </div>
+          )}
           <Table density={density}>
             <thead>
               <tr>
+                {can(user, 'projects', 'delete') &&
+                  filters.status !== 'archived' && (
+                    <th scope="col" className="w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all projects on this page"
+                        checked={
+                          items.length > 0 &&
+                          items.every((item) => selectedIds.has(item.id))
+                        }
+                        onChange={(event) =>
+                          setSelectedIds((current) => {
+                            const next = new Set(current);
+                            for (const item of items) {
+                              if (event.target.checked) next.add(item.id);
+                              else next.delete(item.id);
+                            }
+                            return next;
+                          })
+                        }
+                      />
+                    </th>
+                  )}
                 {[
                   'Project',
                   'Client',
@@ -660,6 +755,11 @@ export function ProjectDirectory({ user }) {
                   ...(visibleColumns.milestone ? ['Next milestone'] : []),
                   ...(visibleColumns.dueDate ? ['Due date'] : []),
                   'Owner',
+                  ...(can(user, 'projects', 'edit') ||
+                  (can(user, 'projects', 'delete') &&
+                    filters.status !== 'archived')
+                    ? ['Actions']
+                    : []),
                 ].map((label) => (
                   <th key={label} scope="col">
                     {label}
@@ -695,6 +795,25 @@ export function ProjectDirectory({ user }) {
                     }
                   }}
                 >
+                  {can(user, 'projects', 'delete') &&
+                    filters.status !== 'archived' && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${item.name}`}
+                          checked={selectedIds.has(item.id)}
+                          onChange={(event) =>
+                            setSelectedIds((current) => {
+                              const next = new Set(current);
+                              if (event.target.checked) next.add(item.id);
+                              else next.delete(item.id);
+                              return next;
+                            })
+                          }
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      </td>
+                    )}
                   <td>
                     <Link
                       className="cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-primary underline underline-offset-4 hover:text-primary-hover"
@@ -781,6 +900,43 @@ export function ProjectDirectory({ user }) {
                       <span className="text-xs text-muted">Unassigned</span>
                     )}
                   </td>
+                  {(can(user, 'projects', 'edit') ||
+                    (can(user, 'projects', 'delete') &&
+                      filters.status !== 'archived')) && (
+                    <td>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="min-h-8 px-2"
+                          onClick={() =>
+                            navigate(
+                              '/projects/' +
+                                item.id +
+                                (item.archivedAt ? '?archived=true' : ''),
+                            )
+                          }
+                        >
+                          View
+                        </Button>
+                        {can(user, 'projects', 'delete') &&
+                          !item.archivedAt && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="min-h-8 px-2 text-danger"
+                              disabled={archiveBusy}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void archiveProjects([item.id]);
+                              }}
+                            >
+                              Archive
+                            </Button>
+                          )}
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -857,84 +1013,15 @@ export function ProjectDirectory({ user }) {
         <ProjectTimeline items={items} />
       )}
       {resource.data && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3">
-          <p className="m-0 text-sm text-text-secondary">
-            Showing {total ? (page - 1) * pageSize + 1 : 0}–
-            {Math.min(page * pageSize, total)} of {total} projects
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 text-xs text-text-secondary">
-              Rows per page
-              <select
-                aria-label="Rows per page"
-                className="min-h-9 rounded-lg border border-border bg-white px-2 text-sm text-text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                value={pageSize}
-                onChange={(event) =>
-                  change({ pageSize: Number(event.target.value) })
-                }
-              >
-                {[10, 20, 50].map((size) => (
-                  <option key={size} value={size}>
-                    {size}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {(() => {
-              const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize));
-              const visible = Array.from(
-                { length: pages },
-                (_, index) => index + 1,
-              ).filter(
-                (number) =>
-                  number === 1 ||
-                  number === pages ||
-                  Math.abs(number - page) <= 1,
-              );
-              return (
-                <nav
-                  aria-label="Project directory pages"
-                  className="flex items-center gap-1"
-                >
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    className="min-h-9 px-3"
-                    disabled={page <= 1}
-                    onClick={() => change({ page: page - 1 })}
-                  >
-                    Previous
-                  </Button>
-                  {visible.map((number, index) => (
-                    <span key={number} className="flex items-center gap-1">
-                      {index > 0 && visible[index - 1] !== number - 1 && (
-                        <span className="px-1 text-muted">…</span>
-                      )}
-                      <button
-                        type="button"
-                        aria-current={page === number ? 'page' : undefined}
-                        aria-label={`Page ${number}`}
-                        onClick={() => change({ page: number })}
-                        className={`grid size-9 place-items-center rounded-lg border text-sm tabular-nums focus-visible:outline-2 focus-visible:outline-primary ${page === number ? 'border-primary bg-primary text-white' : 'border-border bg-white text-text-secondary hover:bg-primary-soft'}`}
-                      >
-                        {number}
-                      </button>
-                    </span>
-                  ))}
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    className="min-h-9 px-3"
-                    disabled={page >= pages}
-                    onClick={() => change({ page: page + 1 })}
-                  >
-                    Next
-                  </Button>
-                </nav>
-              );
-            })()}
-          </div>
-        </div>
+        <DataTableFooter
+          total={total}
+          page={page}
+          pageSize={pageSize}
+          pageSizes={[10, 20, 50]}
+          onPageChange={(value) => change({ page: value })}
+          onPageSizeChange={(value) => change({ pageSize: value })}
+          itemName="projects"
+        />
       )}
     </>
   );

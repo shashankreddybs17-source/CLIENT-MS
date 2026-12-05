@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   CalendarDays,
   FilePlus2,
   FolderPlus,
-  GripVertical,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -15,8 +16,11 @@ import {
   Card,
   Input,
   Textarea,
+  DropZone,
+  Notice,
   requestConfirmation,
 } from '../../components/ui.jsx';
+import { useResource } from '../../components/useResource.js';
 import { field } from '../operations/definitions.js';
 import {
   ActionNotice,
@@ -45,7 +49,7 @@ const detailsFields = [
     options: priorities,
     initial: 'normal',
   }),
-  field('description', 'Description', 'textarea'),
+  field('description', 'Description', 'textarea', { required: true }),
 ];
 const dateFields = [
   field('startsAt', 'Start date and time', 'datetime-local'),
@@ -92,13 +96,20 @@ export function ProjectForm({
   save,
   modalLayout = false,
   services = [],
-  staff = [],
   allowFiles = false,
 }) {
   const [selectedClient, setSelectedClient] = useState(record?.clientId ?? '');
+  const [selectedService, setSelectedService] = useState(
+    record?.serviceId ?? '',
+  );
+  const [selectedManager, setSelectedManager] = useState(
+    record?.managerId ?? '',
+  );
   const [goals, setGoals] = useState(record?.goals ?? []);
   const [goalDraft, setGoalDraft] = useState('');
   const [teamMembers, setTeamMembers] = useState([]);
+  const [formError, setFormError] = useState('');
+  const [attachments, setAttachments] = useState([]);
   const [milestones, setMilestones] = useState([]);
   const [milestoneName, setMilestoneName] = useState('');
   const [milestoneDate, setMilestoneDate] = useState('');
@@ -113,9 +124,30 @@ export function ProjectForm({
       ]
     : [];
   const inputs = [...detailsFields, ...dateFields, ...notesFields];
+  const clientTeam = useResource(
+    selectedClient
+      ? `/scope-options?module=projects&clientId=${encodeURIComponent(selectedClient)}`
+      : null,
+  );
+  const scopedStaff = selectedClient ? (clientTeam.data?.people ?? []) : [];
   function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
+    const values = new FormData(form);
+    const startsAt = String(values.get('startsAt') ?? '');
+    const dueAt = String(values.get('dueAt') ?? '');
+    if (startsAt && dueAt && new Date(dueAt) < new Date(startsAt)) {
+      form.elements.dueAt.setCustomValidity(
+        'Due date must be on or after the start date.',
+      );
+      form.elements.dueAt.reportValidity();
+      form.elements.dueAt.addEventListener(
+        'input',
+        () => form.elements.dueAt.setCustomValidity(''),
+        { once: true },
+      );
+      return;
+    }
     const clientId = !record && new FormData(form).get('clientId');
     save({
       ...formValues(form, inputs),
@@ -130,6 +162,26 @@ export function ProjectForm({
       event.preventDefault();
       const form = event.currentTarget;
       const data = new FormData(form);
+      const startsAt = String(data.get('startsAt') ?? '');
+      const dueAt = String(data.get('dueAt') ?? '');
+      if (startsAt && dueAt && new Date(dueAt) < new Date(startsAt)) {
+        setFormError('Due date must be on or after the start date.');
+        form.elements.dueAt.focus();
+        return;
+      }
+      if (!goals.length) {
+        setFormError(
+          'Add at least one project goal before creating the project.',
+        );
+        return;
+      }
+      if (!teamMembers.length) {
+        setFormError(
+          'Assign at least one team member before creating the project.',
+        );
+        return;
+      }
+      setFormError('');
       save({
         ...formValues(form, [...dateFields, ...notesFields]),
         name: String(data.get('name') ?? '').trim(),
@@ -142,7 +194,7 @@ export function ProjectForm({
         goals,
         teamMemberIds: teamMembers,
         milestones,
-        attachments: data.getAll('attachments'),
+        attachments,
         ...(data.get('templateId') && { templateId: data.get('templateId') }),
       });
     }
@@ -194,7 +246,12 @@ export function ProjectForm({
               <Select
                 name="clientId"
                 value={selectedClient}
-                onChange={(event) => setSelectedClient(event.target.value)}
+                onChange={(event) => {
+                  setSelectedClient(event.target.value);
+                  setTeamMembers([]);
+                  setSelectedService('');
+                  setSelectedManager('');
+                }}
                 required
               >
                 <option value="">Choose a client</option>
@@ -205,9 +262,14 @@ export function ProjectForm({
                 ))}
               </Select>
             </Field>
-            <Field label="Service">
-              <Select name="serviceId" defaultValue="">
-                <option value="">No linked service</option>
+            <Field label="Service" required>
+              <Select
+                name="serviceId"
+                value={selectedService}
+                onChange={(event) => setSelectedService(event.target.value)}
+                required
+              >
+                <option value="">Choose a service</option>
                 {services
                   .filter((service) => service.clientId === selectedClient)
                   .map((service) => (
@@ -217,10 +279,20 @@ export function ProjectForm({
                   ))}
               </Select>
             </Field>
-            <Field label="Project manager">
-              <Select name="managerId" defaultValue="">
+            <Field label="Project manager" required>
+              <Select
+                name="managerId"
+                value={selectedManager}
+                onChange={(event) => setSelectedManager(event.target.value)}
+                required
+                disabled={
+                  !selectedClient ||
+                  clientTeam.pending ||
+                  Boolean(clientTeam.error)
+                }
+              >
                 <option value="">Select a client team member</option>
-                {staff.map(({ id, name }) => (
+                {scopedStaff.map(({ id, name }) => (
                   <option key={id} value={id}>
                     {name}
                   </option>
@@ -233,11 +305,12 @@ export function ProjectForm({
               )}
               record={record}
             />
-            <Field label="Description">
+            <Field label="Description" required>
               <Textarea
                 name="description"
                 rows={3}
                 maxLength={500}
+                required
                 defaultValue={record?.description ?? ''}
                 onChange={(event) =>
                   setDescriptionLength(event.target.value.length)
@@ -281,12 +354,41 @@ export function ProjectForm({
                   key={`${goal}-${index}`}
                   className="flex items-center gap-2 rounded-xl border border-border bg-page/70 p-2 text-sm"
                 >
-                  <GripVertical
-                    size={15}
-                    className="text-muted"
-                    aria-hidden="true"
-                  />
                   <span className="min-w-0 flex-1">{goal}</span>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    icon={ArrowUp}
+                    aria-label={`Move goal ${goal} up`}
+                    disabled={index === 0}
+                    onClick={() =>
+                      setGoals((current) => {
+                        const next = [...current];
+                        [next[index - 1], next[index]] = [
+                          next[index],
+                          next[index - 1],
+                        ];
+                        return next;
+                      })
+                    }
+                  />
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    icon={ArrowDown}
+                    aria-label={`Move goal ${goal} down`}
+                    disabled={index === goals.length - 1}
+                    onClick={() =>
+                      setGoals((current) => {
+                        const next = [...current];
+                        [next[index + 1], next[index]] = [
+                          next[index],
+                          next[index + 1],
+                        ];
+                        return next;
+                      })
+                    }
+                  />
                   <Button
                     variant="ghost"
                     type="button"
@@ -317,7 +419,7 @@ export function ProjectForm({
               }}
             >
               <option value="">Choose a client-assigned staff member</option>
-              {staff
+              {scopedStaff
                 .filter(({ id }) => !teamMembers.includes(id))
                 .map(({ id, name }) => (
                   <option key={id} value={id}>
@@ -328,7 +430,7 @@ export function ProjectForm({
           </Field>
           <div className="flex flex-wrap gap-2">
             {teamMembers.map((id) => {
-              const person = staff.find((item) => item.id === id);
+              const person = scopedStaff.find((item) => item.id === id);
               return (
                 <Badge key={id} tone="primary">
                   {person?.name ?? 'Staff member'}{' '}
@@ -432,11 +534,14 @@ export function ProjectForm({
               label="Project files"
               hint="PDF, images, text, CSV and Office files · up to 8 MB per file"
             >
-              <Input
-                type="file"
-                name="attachments"
-                multiple
+              <DropZone
                 accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.docx,.xlsx,.pptx"
+                maxFileSize={8 * 1024 * 1024}
+                maxFiles={10}
+                hint="PDF, images, text, CSV and Office files · up to 8 MB each"
+                onFilesAccepted={(files) =>
+                  setAttachments((current) => [...current, ...files])
+                }
               />
             </Field>
             <p className="m-0 flex items-center gap-2 text-xs text-text-secondary">
@@ -445,6 +550,7 @@ export function ProjectForm({
             </p>
           </Card>
         )}
+        <Notice error={clientTeam.error || formError} />
         <ActionNotice action={action} />
       </form>
     );
@@ -479,7 +585,14 @@ export function ProjectForm({
               </Select>
             </Field>
           )}
-          <FormFields fields={detailsFields} record={record} />
+          <FormFields
+            fields={detailsFields.map((item) =>
+              record && item.name === 'description'
+                ? { ...item, required: false }
+                : item,
+            )}
+            record={record}
+          />
         </section>
         <section className="grid gap-3">
           <h3>Dates</h3>
