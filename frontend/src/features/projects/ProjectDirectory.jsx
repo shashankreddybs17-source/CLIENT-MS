@@ -58,6 +58,7 @@ export function ProjectDirectory({ user }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
+  const [creatingDirty, setCreatingDirty] = useState(false);
   const [managingTemplates, setManagingTemplates] = useState(false);
   const [revision, setRevision] = useState(0);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -118,6 +119,21 @@ export function ProjectDirectory({ user }) {
   const { items, total } = resource.data ?? {};
   const portfolioCounts = portfolio.data;
   const activeTab = params.get('tab') ?? 'all';
+
+  async function closeCreateProject() {
+    if (action.busy) return;
+    if (creatingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard project setup?',
+        message: 'Your unsaved project details will be lost.',
+        confirmLabel: 'Discard project',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setCreating(false);
+    setCreatingDirty(false);
+  }
 
   function change(values) {
     setSelectedIds(new Set());
@@ -580,15 +596,11 @@ export function ProjectDirectory({ user }) {
         title="New project"
         subtitle="Create a project and set up its initial delivery plan."
         open={creating}
-        onClose={() => setCreating(false)}
+        onClose={closeCreateProject}
         width="max-w-4xl"
         footer={
           <>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setCreating(false)}
-            >
+            <Button type="button" variant="ghost" onClick={closeCreateProject}>
               Cancel
             </Button>
             <Button
@@ -611,6 +623,7 @@ export function ProjectDirectory({ user }) {
           templates={templates.data ?? []}
           allowNotes={can(user, 'projects', 'view_internal_notes')}
           allowFiles={can(user, 'files', 'create')}
+          onDirtyChange={setCreatingDirty}
           save={(payload) =>
             action.run(
               async () => {

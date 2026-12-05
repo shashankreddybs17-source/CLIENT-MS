@@ -3,8 +3,13 @@ import { Provider, useDispatch, useSelector } from 'react-redux';
 import api, { errorMessage } from './api/client.js';
 import { AuthScreen } from './features/auth/AuthScreen.jsx';
 import { Portal } from './features/shell/Portal.jsx';
+import { AppErrorBoundary } from './components/AppErrorBoundary.jsx';
 import { ConfirmationHost, Notice } from './components/ui.jsx';
-import { sessionEnded, sessionFailed, sessionLoaded } from './store/authSlice.js';
+import {
+  sessionEnded,
+  sessionFailed,
+  sessionLoaded,
+} from './store/authSlice.js';
 import { store } from './store/index.js';
 
 function AppContent() {
@@ -74,7 +79,9 @@ function AppContent() {
           onSignOut={signOut}
         />
       ) : (
-        <Portal user={user} onSignOut={signOut} loadSession={loadSession} />
+        <AppErrorBoundary>
+          <Portal user={user} onSignOut={signOut} loadSession={loadSession} />
+        </AppErrorBoundary>
       )}
     </>
   );

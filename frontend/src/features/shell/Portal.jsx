@@ -29,6 +29,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ChevronRight,
+  ShieldX,
+  CircleHelp,
 } from 'lucide-react';
 import {
   Brand,
@@ -36,6 +38,7 @@ import {
   PageHeading,
   Button,
   Skeleton,
+  Card,
 } from '../../components/ui.jsx';
 import { can } from '../auth/access.js';
 import { NotificationMenu } from '../operations/NotificationMenu.jsx';
@@ -277,6 +280,38 @@ const navIcons = {
   audit: ShieldCheck,
 };
 
+function RouteStatus({ code, destination = '/' }) {
+  const forbidden = code === 403;
+  const Icon = forbidden ? ShieldX : CircleHelp;
+  return (
+    <Card
+      className="mx-auto grid w-full max-w-2xl justify-items-start gap-3 p-6 sm:p-8"
+      role="status"
+    >
+      <span className="grid size-11 place-items-center rounded-xl bg-primary-soft text-primary">
+        <Icon size={22} aria-hidden="true" />
+      </span>
+      <p className="m-0 text-xs font-semibold uppercase tracking-[0.14em] text-primary">
+        Error {code}
+      </p>
+      <h1 className="m-0 font-display text-2xl font-semibold">
+        {forbidden ? 'Access restricted' : 'Page not found'}
+      </h1>
+      <p className="m-0 text-sm text-text-secondary">
+        {forbidden
+          ? 'Your role does not have permission to open this area. Contact your administrator if you need access.'
+          : 'This address does not match a page in your workspace.'}
+      </p>
+      <Link
+        className="inline-flex min-h-10 items-center rounded-[10px] bg-primary px-3.5 py-2 text-sm font-medium text-white no-underline hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        to={destination}
+      >
+        Return to workspace
+      </Link>
+    </Card>
+  );
+}
+
 export function Portal({ user, onSignOut, loadSession }) {
   const { pathname, search } = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -287,6 +322,14 @@ export function Portal({ user, onSignOut, loadSession }) {
     ({ key, adminOnly }) =>
       can(user, key, 'view') && (!adminOnly || user.userType === 'admin'),
   );
+  const deniedPage = pages.find(({ key, path }) => {
+    const matches =
+      (key === 'dashboard' && pathname === '/dashboard') ||
+      (path === '/'
+        ? pathname === '/'
+        : pathname === path || pathname.startsWith(path + '/'));
+    return matches && !allowed.some((entry) => entry.key === key);
+  });
   const menuEntries = allowed.flatMap((entry) => [
     {
       ...entry,
@@ -553,8 +596,9 @@ export function Portal({ user, onSignOut, loadSession }) {
           </div>
         </header>
         <main className="mx-auto grid w-full max-w-[1440px] content-start gap-5 px-4 pb-12 pt-6 sm:px-6 sm:pt-8 xl:px-10">
-          {allowed.length ? (
+          {allowed.length || deniedPage ? (
             <Routes>
+              <Route path="/dashboard" element={<Navigate replace to="/" />} />
               {allowed.map(({ path, key, View, extras }) => (
                 <Route
                   key={key}
@@ -613,7 +657,12 @@ export function Portal({ user, onSignOut, loadSession }) {
                 ))}
               <Route
                 path="*"
-                element={<Navigate replace to={allowed[0].path} />}
+                element={
+                  <RouteStatus
+                    code={deniedPage ? 403 : 404}
+                    destination={allowed[0]?.path ?? '/'}
+                  />
+                }
               />
             </Routes>
           ) : (

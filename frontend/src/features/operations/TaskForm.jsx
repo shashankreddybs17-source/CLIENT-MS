@@ -13,6 +13,7 @@ import {
   Textarea,
   Input,
   DropZone,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -35,6 +36,7 @@ export function TaskForm({
   const [collaborators, setCollaborators] = useState([]);
   const [attachments, setAttachments] = useState([]);
   const [followupError, setFollowupError] = useState('');
+  const [dirty, setDirty] = useState(false);
   const [clientId, setClientId] = useState(project?.clientId ?? '');
   const [projectId, setProjectId] = useState(project?.id ?? '');
   const [serviceId, setServiceId] = useState('');
@@ -86,10 +88,25 @@ export function TaskForm({
     name: item.name,
   }));
 
+  async function closeSafely() {
+    if (action.busy) return;
+    if (dirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard task?',
+        message: 'Your unsaved task details will be lost.',
+        confirmLabel: 'Discard task',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    onClose?.();
+  }
+
   function addChecklistItem() {
     const text = checklistDraft.trim();
     if (!text || checklist.length >= 30) return;
     setChecklist((items) => [...items, text]);
+    setDirty(true);
     setChecklistDraft('');
   }
 
@@ -204,11 +221,16 @@ export function TaskForm({
           : 'Create a task, assign owners, set timelines and track delivery.'
       }
       open
-      onClose={onClose}
+      onClose={closeSafely}
       width="max-w-5xl"
       footer={
         <>
-          <Button type="button" variant="quiet" onClick={onClose}>
+          <Button
+            type="button"
+            variant="quiet"
+            onClick={closeSafely}
+            disabled={action.busy}
+          >
             Cancel
           </Button>
           <Button
@@ -222,7 +244,12 @@ export function TaskForm({
         </>
       }
     >
-      <form id="project-task-form" className="grid gap-4" onSubmit={submit}>
+      <form
+        id="project-task-form"
+        className="grid gap-4"
+        onChange={() => setDirty(true)}
+        onSubmit={submit}
+      >
         <Card
           title="Task details"
           icon={ClipboardList}
@@ -468,9 +495,10 @@ export function TaskForm({
                 maxFileSize={8 * 1024 * 1024}
                 maxFiles={10}
                 hint="Private task attachments · PDF, images, text and Office files · up to 8 MB each"
-                onFilesAccepted={(files) =>
-                  setAttachments((current) => [...current, ...files])
-                }
+                onFilesAccepted={(files) => {
+                  setAttachments((current) => [...current, ...files]);
+                  setDirty(true);
+                }}
               />
             </Field>
             {attachments.length > 0 && (
@@ -488,11 +516,12 @@ export function TaskForm({
                       variant="ghost"
                       icon={Trash2}
                       aria-label={`Remove ${file.name}`}
-                      onClick={() =>
+                      onClick={() => {
                         setAttachments((current) =>
                           current.filter((_, fileIndex) => fileIndex !== index),
-                        )
-                      }
+                        );
+                        setDirty(true);
+                      }}
                     />
                   </li>
                 ))}

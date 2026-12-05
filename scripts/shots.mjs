@@ -38,6 +38,14 @@ const routes = [
   ['settings', 'Settings', '/settings'],
   ['audit-history', 'Audit history', '/settings?tab=audit'],
 ];
+const responsiveRoutes = new Set([
+  'client-management',
+  'project-management',
+  'service-management',
+  'task-management',
+  'work-tracker',
+]);
+const responsiveWidths = [1440, 1024, 768, 390];
 
 async function saveScreenshot(page, folder, filename) {
   const directory = join(outputRoot, folder);
@@ -113,6 +121,18 @@ async function assertNoHorizontalOverflow(page, label) {
     );
 }
 
+async function captureResponsiveModule(page, folder, route) {
+  for (const width of responsiveWidths) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => document.fonts?.ready);
+    await page.waitForTimeout(200);
+    await assertNoHorizontalOverflow(page, `${folder} at ${width}px`);
+    await saveScreenshot(page, folder, `responsive-${width}.png`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -156,6 +176,8 @@ async function main() {
       await page.waitForTimeout(250);
       await saveScreenshot(page, folder, 'screen.png');
       if (folder === 'client-management') await captureClientManagement(page);
+      if (responsiveRoutes.has(folder))
+        await captureResponsiveModule(page, folder, route);
       process.stdout.write(`Captured ${title}.\n`);
     }
     process.stdout.write(`Screenshots saved under ${outputRoot}.\n`);

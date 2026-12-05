@@ -97,6 +97,7 @@ export function ProjectForm({
   modalLayout = false,
   services = [],
   allowFiles = false,
+  onDirtyChange,
 }) {
   const [selectedClient, setSelectedClient] = useState(record?.clientId ?? '');
   const [selectedService, setSelectedService] = useState(
@@ -224,6 +225,7 @@ export function ProjectForm({
       <form
         id="new-project-form"
         onSubmit={createProject}
+        onChange={() => onDirtyChange?.(true)}
         noValidate
         className="grid gap-4"
       >
@@ -562,9 +564,10 @@ export function ProjectForm({
                 maxFileSize={8 * 1024 * 1024}
                 maxFiles={10}
                 hint="PDF, images, text, CSV and Office files · up to 8 MB each"
-                onFilesAccepted={(files) =>
-                  setAttachments((current) => [...current, ...files])
-                }
+                onFilesAccepted={(files) => {
+                  setAttachments((current) => [...current, ...files]);
+                  onDirtyChange?.(true);
+                }}
               />
             </Field>
             <p className="m-0 flex items-center gap-2 text-xs text-text-secondary">

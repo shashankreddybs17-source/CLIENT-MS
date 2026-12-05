@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App.jsx';
 import api from './api/client.js';
+import { Portal } from './features/shell/Portal.jsx';
 
 vi.mock('./api/client.js', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -21,6 +22,8 @@ const employee = {
   permissions: { dashboard: ['view'], clients: ['view'] },
   mustChangePassword: false,
 };
+
+afterEach(cleanup);
 
 describe('admin panel authentication', () => {
   beforeEach(() => {
@@ -91,7 +94,7 @@ describe('admin panel authentication', () => {
     ).toBeInTheDocument();
   });
 
-  it('redirects a staff member away from a restricted direct URL', async () => {
+  it('shows an access-denied screen for a restricted direct URL', async () => {
     api.get.mockImplementation((path) =>
       Promise.resolve({
         data: path === '/auth/me' ? employee : { counts: {} },
@@ -103,8 +106,80 @@ describe('admin panel authentication', () => {
       </MemoryRouter>,
     );
     expect(
-      await screen.findByRole('heading', { name: 'Dashboard' }),
+      await screen.findByRole('heading', { name: 'Access restricted' }),
     ).toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalledWith('/team', expect.anything());
+  });
+
+  it('shows a not-found screen for an unknown URL', async () => {
+    api.get.mockImplementation((path) =>
+      Promise.resolve({
+        data: path === '/auth/me' ? employee : { counts: {} },
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={['/not-a-module']}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Page not found' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows only permitted module navigation for manager and limited roles', async () => {
+    api.get.mockResolvedValue({ data: [] });
+    const manager = {
+      ...employee,
+      permissions: {
+        dashboard: ['view'],
+        clients: ['view'],
+        projects: ['view'],
+        services: ['view'],
+        tasks: ['view'],
+        work: ['view'],
+      },
+    };
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/not-a-module']}>
+        <Portal user={manager} onSignOut={() => {}} loadSession={() => {}} />
+      </MemoryRouter>,
+    );
+    const managerNavigation = within(
+      screen.getAllByRole('navigation', { name: 'Main navigation' })[0],
+    );
+    for (const label of [
+      'Dashboard',
+      'Client Management',
+      'Project Management',
+      'Service Management',
+      'Task Management',
+      'Work Tracker',
+    ])
+      expect(
+        managerNavigation.getByRole('link', { name: label }),
+      ).toBeInTheDocument();
+    expect(
+      managerNavigation.queryByRole('link', { name: 'Team Management' }),
+    ).toBeNull();
+
+    unmount();
+    render(
+      <MemoryRouter initialEntries={['/work']}>
+        <Portal user={employee} onSignOut={() => {}} loadSession={() => {}} />
+      </MemoryRouter>,
+    );
+    const limitedNavigation = within(
+      screen.getAllByRole('navigation', { name: 'Main navigation' })[0],
+    );
+    expect(
+      limitedNavigation.getByRole('link', { name: 'Client Management' }),
+    ).toBeInTheDocument();
+    expect(
+      limitedNavigation.queryByRole('link', { name: 'Work Tracker' }),
+    ).toBeNull();
+    expect(
+      await screen.findByRole('heading', { name: 'Access restricted' }),
+    ).toBeInTheDocument();
   });
 });

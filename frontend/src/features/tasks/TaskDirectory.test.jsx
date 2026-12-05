@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import api from '../../api/client.js';
 import { TaskDirectory } from './TaskDirectory.jsx';
+import { expectAccessible } from '../../test/accessibility.js';
 
 vi.mock('../../api/client.js', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -60,7 +61,7 @@ afterEach(cleanup);
 it('keeps task tabs and filters in the URL and requests the selected scope', async () => {
   const user = userEvent.setup();
   mockTaskData();
-  render(
+  const { container } = render(
     <MemoryRouter initialEntries={['/tasks']}>
       <CurrentLocation />
       <TaskDirectory user={{ permissions: { tasks: ['view'] } }} />
@@ -68,6 +69,7 @@ it('keeps task tabs and filters in the URL and requests the selected scope', asy
   );
 
   await screen.findAllByRole('button', { name: /Review website/ });
+  await expectAccessible(container);
   await user.click(screen.getByRole('tab', { name: /My tasks/ }));
   await user.click(screen.getByRole('combobox', { name: 'Status filter' }));
   await user.click(await screen.findByRole('option', { name: 'Blocked' }));

@@ -324,7 +324,7 @@ export function ClientEditor({
   const [duplicateCheckError, setDuplicateCheckError] = useState('');
   const [duplicateAcknowledged, setDuplicateAcknowledged] = useState(false);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [, setDirty] = useState(false);
   const formRef = useRef(null);
   const stages = ['Company', 'Contacts', 'Ownership', 'Services', 'Review'];
 
@@ -392,8 +392,6 @@ export function ClientEditor({
   }
 
   function cancelSafely() {
-    if (dirty && !window.confirm('Discard your unsaved client details?'))
-      return;
     cancel();
   }
 

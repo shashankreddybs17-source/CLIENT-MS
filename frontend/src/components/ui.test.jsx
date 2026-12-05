@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import {
   Button,
@@ -69,6 +70,44 @@ it('keeps the modal footer outside the scrollable body and supports fixed height
   expect(body).not.toContainElement(footer);
   expect(footer.parentElement).toBe(dialog);
   expect(container).toContainElement(dialog);
+});
+
+it('traps focus in the modal and restores focus when Escape closes it', async () => {
+  const user = userEvent.setup();
+  function ModalHarness() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Open modal</Button>
+        <Modal
+          title="Accessible dialog"
+          open={open}
+          onClose={() => setOpen(false)}
+          footer={<Button>Save</Button>}
+        >
+          <Input aria-label="Record name" />
+        </Modal>
+      </>
+    );
+  }
+  render(<ModalHarness />);
+  const trigger = screen.getByRole('button', { name: 'Open modal' });
+  await user.click(trigger);
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Accessible dialog',
+  });
+  const close = within(dialog).getByRole('button', { name: 'Close' });
+  const save = within(dialog).getByRole('button', { name: 'Save' });
+  await waitFor(() => expect(close).toHaveFocus());
+  await user.keyboard('{Shift>}{Tab}{/Shift}');
+  expect(save).toHaveFocus();
+  await user.keyboard('{Tab}');
+  expect(close).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(
+    screen.queryByRole('dialog', { name: 'Accessible dialog' }),
+  ).toBeNull();
+  await waitFor(() => expect(trigger).toHaveFocus());
 });
 
 it('renders step completion and can focus the first invalid field', async () => {

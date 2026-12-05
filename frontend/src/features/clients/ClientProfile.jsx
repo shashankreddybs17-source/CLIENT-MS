@@ -203,10 +203,25 @@ function ClientOverviewMetrics({ client, attentionOnly = false }) {
 
 function ClientBusinessBrief({ client, user, refresh, archived }) {
   const [editing, setEditing] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const action = useAction(refresh);
   const brief = client.businessBrief ?? {};
   const editable = !archived && can(user, 'clients', 'edit');
   const lines = (values) => (values ?? []).join('\n');
+  async function closeBriefEditor() {
+    if (action.busy) return;
+    if (dirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard business brief changes?',
+        message: 'Your unsaved business brief changes will be lost.',
+        confirmLabel: 'Discard changes',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setEditing(false);
+    setDirty(false);
+  }
   const save = (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -226,7 +241,10 @@ function ClientBusinessBrief({ client, user, refresh, archived }) {
     void action.run(
       () => api.patch(`/clients/${client.id}`, { businessBrief }),
       'Business brief saved.',
-      () => setEditing(false),
+      () => {
+        setEditing(false);
+        setDirty(false);
+      },
     );
   };
   const entries = [
@@ -245,7 +263,9 @@ function ClientBusinessBrief({ client, user, refresh, archived }) {
           <Button
             type="button"
             variant="secondary"
-            onClick={() => setEditing((value) => !value)}
+            onClick={() =>
+              editing ? void closeBriefEditor() : setEditing(true)
+            }
           >
             {editing ? 'Cancel' : 'Edit brief'}
           </Button>
@@ -256,7 +276,11 @@ function ClientBusinessBrief({ client, user, refresh, archived }) {
       <Notice error={action.error} />
       {action.message && <Notice>{action.message}</Notice>}
       {editing ? (
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+        <form
+          className="grid gap-3 sm:grid-cols-2"
+          onChange={() => setDirty(true)}
+          onSubmit={save}
+        >
           <Field label="Objectives">
             <Textarea
               name="objectives"
@@ -330,17 +354,36 @@ function Overview({
   afterRestore,
 }) {
   const [editing, setEditing] = useState(false);
+  const [editingDirty, setEditingDirty] = useState(false);
   const action = useAction(refresh);
   const canReadNotes =
     can(user, 'clients', 'view_internal_notes') &&
     client.internalNotesVisibility === 'internal';
   const path = '/clients/' + client.id;
 
+  async function closeEditor() {
+    if (action.busy) return;
+    if (editingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard client changes?',
+        message: 'Your unsaved client changes will be lost.',
+        confirmLabel: 'Discard changes',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setEditing(false);
+    setEditingDirty(false);
+  }
+
   function save(fields) {
     void action.run(
       () => api.patch(path, fields),
       'Client profile saved.',
-      () => setEditing(false),
+      () => {
+        setEditing(false);
+        setEditingDirty(false);
+      },
     );
   }
 
@@ -356,7 +399,9 @@ function Overview({
                   <Button
                     variant="secondary"
                     type="button"
-                    onClick={() => setEditing(!editing)}
+                    onClick={() =>
+                      editing ? void closeEditor() : setEditing(true)
+                    }
                   >
                     {editing ? 'Close editor' : 'Edit profile'}
                   </Button>
@@ -514,7 +559,7 @@ function Overview({
         <Modal
           title="Edit client profile"
           open
-          onClose={() => setEditing(false)}
+          onClose={closeEditor}
           width="max-w-5xl"
         >
           <ClientEditor
@@ -522,8 +567,9 @@ function Overview({
             record={client}
             allowNotes={canReadNotes}
             action={action}
+            onDirtyChange={setEditingDirty}
             save={save}
-            cancel={() => setEditing(false)}
+            cancel={closeEditor}
           />
         </Modal>
       )}

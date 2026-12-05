@@ -30,6 +30,7 @@ import {
   ProgressBar,
   InitialsAvatar,
   StatusPill,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -85,6 +86,7 @@ function Overview({
   setEditing,
 }) {
   const action = useAction(refresh);
+  const [editingDirty, setEditingDirty] = useState(false);
   const profile = '/projects/' + project.id;
   const showNotes =
     can(user, 'projects', 'view_internal_notes') &&
@@ -92,12 +94,30 @@ function Overview({
   const progress = project.progress;
   const timeline = useResource('/projects/' + project.id + '/milestones');
 
+  async function closeEditor() {
+    if (action.busy) return;
+    if (editingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard project changes?',
+        message: 'Your unsaved project changes will be lost.',
+        confirmLabel: 'Discard changes',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setEditing(false);
+    setEditingDirty(false);
+  }
+
   function save(fields) {
     const send = (input) => api.patch(profile, input);
     void action.run(
       () => confirmOpenMilestones(send, fields),
       'Project profile saved.',
-      () => setEditing(false),
+      () => {
+        setEditing(false);
+        setEditingDirty(false);
+      },
     );
   }
 
@@ -112,7 +132,9 @@ function Overview({
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => setEditing(!editing)}
+                  onClick={() =>
+                    editing ? void closeEditor() : setEditing(true)
+                  }
                 >
                   {editing ? 'Close editor' : 'Edit profile'}
                 </Button>
@@ -222,7 +244,7 @@ function Overview({
       <Modal
         title="Edit project profile"
         open={editing && !archived}
-        onClose={() => setEditing(false)}
+        onClose={closeEditor}
         width="max-w-4xl"
       >
         {editing && !archived && (
@@ -232,7 +254,8 @@ function Overview({
             record={project}
             allowNotes={showNotes}
             save={save}
-            cancel={() => setEditing(false)}
+            cancel={closeEditor}
+            onDirtyChange={setEditingDirty}
           />
         )}
       </Modal>

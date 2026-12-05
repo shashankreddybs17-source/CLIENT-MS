@@ -165,6 +165,7 @@ function PlanEditor({
   save,
   cancel,
   versioned = false,
+  onDirtyChange,
 }) {
   const [rows, setRows] = useState(() =>
     (initial?.deliverables ?? [blank]).map((item, key) => ({ key, item })),
@@ -226,7 +227,11 @@ function PlanEditor({
   return (
     <Card className="grid gap-4">
       <h2>{heading}</h2>
-      <form className="grid gap-4" onSubmit={submit}>
+      <form
+        className="grid gap-4"
+        onChange={() => onDirtyChange?.(true)}
+        onSubmit={submit}
+      >
         <fieldset className="grid gap-4 rounded-xl border border-border p-4">
           <legend>Plan</legend>
           <FormFields
@@ -261,11 +266,12 @@ function PlanEditor({
                   <Button
                     variant="quiet"
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       setRows((current) =>
                         current.filter((row) => row.key !== key),
-                      )
-                    }
+                      );
+                      onDirtyChange?.(true);
+                    }}
                   >
                     {'Remove deliverable ' + (index + 1)}
                   </Button>
@@ -328,6 +334,7 @@ function PlanEditor({
             onClick={() => {
               const key = nextKey.current++;
               setRows((current) => [...current, { key, item: blank }]);
+              onDirtyChange?.(true);
             }}
           >
             Add deliverable
@@ -358,6 +365,21 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
   );
   const action = useAction(refresh);
   const [validationError, setValidationError] = useState('');
+  const [dirty, setDirty] = useState(false);
+
+  async function closeSafely() {
+    if (action.busy) return;
+    if (dirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard service assignment?',
+        message: 'Your unsaved service assignment will be lost.',
+        confirmLabel: 'Discard assignment',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    cancel();
+  }
 
   function assign(fields) {
     const form = document.getElementById('service-assignment-form');
@@ -395,6 +417,7 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
       'Service assigned.',
       ({ data }) => {
         select(data.id);
+        setDirty(false);
         cancel();
       },
     );
@@ -404,11 +427,16 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
     <SideDrawer
       title="Assign service"
       open
-      onClose={cancel}
+      onClose={closeSafely}
       width="max-w-2xl"
       footer={
         <div className="flex w-full justify-end gap-2">
-          <Button variant="ghost" type="button" onClick={cancel}>
+          <Button
+            variant="ghost"
+            type="button"
+            onClick={closeSafely}
+            disabled={action.busy}
+          >
             Cancel
           </Button>
           {planId !== 'custom' && (
@@ -427,6 +455,7 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
       <form
         id="service-assignment-form"
         className="grid gap-5"
+        onChange={() => setDirty(true)}
         onSubmit={(event) => {
           event.preventDefault();
           if (!plan) return;
@@ -450,14 +479,20 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
             <ScopeSelect
               scopes={scopes}
               value={scopeId}
-              onChange={setScopeId}
+              onChange={(value) => {
+                setScopeId(value);
+                setDirty(true);
+              }}
               label="Client or project"
             />
             <Field label="Service plan">
               <Select
                 required
                 value={planId}
-                onChange={(event) => setPlanId(event.target.value)}
+                onChange={(event) => {
+                  setPlanId(event.target.value);
+                  setDirty(true);
+                }}
               >
                 <option value="">Choose a plan</option>
                 <option value="custom">Create a custom service</option>
@@ -599,6 +634,7 @@ function NewAssignment({ scopes, templates, refresh, select, cancel }) {
 
 function PlanDetails({ record, template, user, refresh, close }) {
   const [editing, setEditing] = useState(false);
+  const [editingDirty, setEditingDirty] = useState(false);
   const [params, setParams] = useSearchParams();
   const tab = params.get('section') || (template ? 'deliverables' : 'overview');
   const setTab = (value) =>
@@ -618,6 +654,20 @@ function PlanDetails({ record, template, user, refresh, close }) {
     new Date().toISOString().slice(0, 16),
   );
   const action = useAction(refresh);
+  async function closeEditor() {
+    if (action.busy) return;
+    if (editingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard service plan changes?',
+        message: 'Your unsaved service plan changes will be lost.',
+        confirmLabel: 'Discard changes',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setEditing(false);
+    setEditingDirty(false);
+  }
   const endpoint =
     (template ? '/service-templates/' : '/services/') + record.id;
   const editable =
@@ -736,7 +786,10 @@ function PlanDetails({ record, template, user, refresh, close }) {
     void action.run(
       () => api[template ? 'put' : 'patch'](endpoint, fields),
       'Plan updated.',
-      () => setEditing(false),
+      () => {
+        setEditing(false);
+        setEditingDirty(false);
+      },
     );
   }
 
@@ -1884,7 +1937,7 @@ function PlanDetails({ record, template, user, refresh, close }) {
       <Modal
         title="Edit service plan"
         open={editing}
-        onClose={() => setEditing(false)}
+        onClose={closeEditor}
         width="max-w-5xl"
       >
         {editing && (
@@ -1895,7 +1948,8 @@ function PlanDetails({ record, template, user, refresh, close }) {
             action={action}
             versioned={!template}
             save={save}
-            cancel={() => setEditing(false)}
+            cancel={closeEditor}
+            onDirtyChange={setEditingDirty}
           />
         )}
       </Modal>
@@ -1913,6 +1967,7 @@ function PlanList({
   setCreating,
 }) {
   const [revision, setRevision] = useState(0);
+  const [creatingDirty, setCreatingDirty] = useState(false);
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
@@ -1954,6 +2009,20 @@ function PlanList({
   );
   const action = useAction(refresh);
   const cancel = () => setCreating(false);
+  async function closeCreatePlan() {
+    if (action.busy) return;
+    if (creatingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard service plan?',
+        message: 'Your unsaved service plan will be lost.',
+        confirmLabel: 'Discard plan',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setCreating(false);
+    setCreatingDirty(false);
+  }
   const rows = template
     ? Array.isArray(records.data)
       ? records.data
@@ -2078,20 +2147,22 @@ function PlanList({
           <Modal
             title={template ? 'New reusable service plan' : 'Assign service'}
             open={creating}
-            onClose={cancel}
+            onClose={closeCreatePlan}
             width="max-w-5xl"
           >
             {creating && (
               <PlanEditor
                 heading="New reusable plan"
                 action={action}
-                cancel={cancel}
+                cancel={closeCreatePlan}
+                onDirtyChange={setCreatingDirty}
                 save={(fields) =>
                   action.run(
                     () => api.post(base, fields),
                     'Plan created.',
                     ({ data }) => {
                       select(data.id);
+                      setCreatingDirty(false);
                       cancel();
                     },
                   )

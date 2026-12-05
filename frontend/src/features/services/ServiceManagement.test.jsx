@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import api from '../../api/client.js';
 import { ConfirmationHost } from '../../components/ui.jsx';
 import { ServiceManagement } from './ServiceManagement.jsx';
+import { expectAccessible } from '../../test/accessibility.js';
 
 vi.mock('../../api/client.js', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -43,7 +44,7 @@ it('selects and archives service assignments with permission and confirmation', 
   api.delete.mockResolvedValue({
     data: { id: 'service-1', archivedAt: 'now' },
   });
-  render(
+  const { container } = render(
     <MemoryRouter initialEntries={['/services?tab=assigned-services']}>
       <ConfirmationHost />
       <ServiceManagement
@@ -54,6 +55,7 @@ it('selects and archives service assignments with permission and confirmation', 
   await user.click(
     await screen.findByRole('checkbox', { name: 'Select SEO monthly' }),
   );
+  await expectAccessible(container);
   await user.click(screen.getByRole('button', { name: 'Archive selected' }));
   const confirmation = await screen.findByRole('dialog', {
     name: 'Archive service?',

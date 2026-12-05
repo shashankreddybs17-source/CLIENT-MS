@@ -708,24 +708,60 @@ export function Modal({
   footer,
   width = 'max-w-2xl',
   fixedHeight = false,
+  layerClass = 'z-40',
 }) {
+  const dialogRef = useRef(null);
+  const restoreFocusRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     if (!open) return undefined;
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') onClose?.();
+    restoreFocusRef.current = document.activeElement;
+    const focusable = () =>
+      [
+        ...(dialogRef.current?.querySelectorAll(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ) ?? []),
+      ].filter((element) => element.getAttribute('aria-hidden') !== 'true');
+    focusable()[0]?.focus();
+    const handleKeys = (event) => {
+      if (event.key === 'Escape') {
+        const activeDialog = event.target.closest?.('[role="dialog"]');
+        if (activeDialog && activeDialog !== dialogRef.current) return;
+        onCloseRef.current?.();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const items = focusable();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [open, onClose]);
+    window.addEventListener('keydown', handleKeys);
+    return () => {
+      window.removeEventListener('keydown', handleKeys);
+      if (restoreFocusRef.current?.isConnected) restoreFocusRef.current.focus();
+    };
+  }, [open]);
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-40 grid place-items-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${layerClass} grid place-items-center bg-slate-950/45 p-4 backdrop-blur-[2px]`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose?.();
       }}
     >
       <section
+        ref={dialogRef}
         aria-label={title}
         aria-modal="true"
         className={`flex ${fixedHeight ? 'h-[min(90dvh,56rem)]' : 'max-h-[min(90dvh,56rem)]'} w-full ${width} flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl`}
@@ -1361,6 +1397,7 @@ export function ConfirmationHost() {
     <Modal
       title={confirmation?.title}
       open={!!confirmation}
+      layerClass="z-[60]"
       onClose={() => close(false)}
       footer={
         <>

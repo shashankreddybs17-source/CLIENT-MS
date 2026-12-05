@@ -171,6 +171,7 @@ export function ClientDirectory({ user }) {
   });
   const [creating, setCreating] = useState(false);
   const [editingClient, setEditingClient] = useState(null);
+  const [editingClientDirty, setEditingClientDirty] = useState(false);
   const [creatingDirty, setCreatingDirty] = useState(false);
   const [bulkHandover, setBulkHandover] = useState(false);
   const [directoryRevision, setDirectoryRevision] = useState(0);
@@ -267,14 +268,32 @@ export function ClientDirectory({ user }) {
   );
   const action = useAction();
   const bulkAction = useAction();
-  const closeCreate = () => {
-    if (
-      creatingDirty &&
-      !window.confirm('Discard your unsaved client details?')
-    )
-      return;
+  const closeCreate = async () => {
+    if (creatingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard client setup?',
+        message: 'Your unsaved client details will be lost.',
+        confirmLabel: 'Discard client',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
     setCreating(false);
     setCreatingDirty(false);
+  };
+  const closeEditClient = async () => {
+    if (action.busy) return;
+    if (editingClientDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard client changes?',
+        message: 'Your unsaved client changes will be lost.',
+        confirmLabel: 'Discard changes',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setEditingClient(null);
+    setEditingClientDirty(false);
   };
   const { items, total, pageSize: resultPageSize } = directory.data ?? {};
   const clientRows = items ?? [];
@@ -871,7 +890,7 @@ export function ClientDirectory({ user }) {
         <Modal
           title={`Edit ${editingClient.name}`}
           open
-          onClose={() => setEditingClient(null)}
+          onClose={closeEditClient}
           width="max-w-5xl"
         >
           <ClientEditor
@@ -879,17 +898,19 @@ export function ClientDirectory({ user }) {
             allowNotes={can(user, 'clients', 'view_internal_notes')}
             user={user}
             action={action}
+            onDirtyChange={setEditingClientDirty}
             save={(fields) =>
               action.run(
                 () => api.patch(`/clients/${editingClient.id}`, fields),
                 'Client updated.',
                 () => {
                   setEditingClient(null);
+                  setEditingClientDirty(false);
                   setDirectoryRevision((value) => value + 1);
                 },
               )
             }
-            cancel={() => setEditingClient(null)}
+            cancel={closeEditClient}
           />
         </Modal>
       )}
@@ -1695,10 +1716,6 @@ export function ClientDirectory({ user }) {
                 }),
             )
           }
-          cancel={() => {
-            setCreating(false);
-            setCreatingDirty(false);
-          }}
         />
       </Modal>
       <Notice error={directory.error} />

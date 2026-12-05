@@ -12,6 +12,7 @@ import api from '../../api/client.js';
 import { ConfirmationHost } from '../../components/ui.jsx';
 import { ProjectDirectory } from './ProjectDirectory.jsx';
 import { ProjectProfile } from './ProjectProfile.jsx';
+import { expectAccessible } from '../../test/accessibility.js';
 
 vi.mock('../../api/client.js', () => ({
   default: { get: vi.fn(), patch: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -46,7 +47,7 @@ it('archives selected projects through the scoped project endpoint', async () =>
   api.delete.mockResolvedValue({
     data: { id: 'project-1', archivedAt: 'now' },
   });
-  render(
+  const { container } = render(
     <MemoryRouter initialEntries={['/projects']}>
       <ConfirmationHost />
       <ProjectDirectory
@@ -57,6 +58,7 @@ it('archives selected projects through the scoped project endpoint', async () =>
   await user.click(
     await screen.findByRole('checkbox', { name: 'Select Scoped project' }),
   );
+  await expectAccessible(container);
   await user.click(screen.getByRole('button', { name: 'Archive selected' }));
   const confirmation = await screen.findByRole('dialog', {
     name: 'Archive project?',

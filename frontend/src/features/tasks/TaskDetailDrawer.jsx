@@ -29,6 +29,7 @@ import {
   StatusPill,
   Tabs,
   Textarea,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -444,7 +445,9 @@ export function TaskDetailDrawer({
   extras: Extras,
 }) {
   const [editing, setEditing] = useState(false);
+  const [editingDirty, setEditingDirty] = useState(false);
   const [reassigning, setReassigning] = useState(false);
+  const [reassignDirty, setReassignDirty] = useState(false);
   const [assigneeId, setAssigneeId] = useState(record.assigneeId ?? '');
   const [section, setSection] = useState('comments');
   const [commentCount, setCommentCount] = useState(0);
@@ -459,6 +462,33 @@ export function TaskDetailDrawer({
       String(item.clientId) === String(record.clientId) &&
       String(item.projectId ?? '') === String(record.projectId ?? ''),
   );
+  async function closeEdit() {
+    if (editingDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard task changes?',
+        message: 'Your unsaved task changes will be lost.',
+        confirmLabel: 'Discard changes',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setEditingDirty(false);
+    setEditing(false);
+  }
+  async function closeReassignment() {
+    if (reassignDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard reassignment?',
+        message: 'The assignee change has not been saved.',
+        confirmLabel: 'Discard change',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setReassignDirty(false);
+    setAssigneeId(record.assigneeId ?? '');
+    setReassigning(false);
+  }
   const linkedService = (assignment.data?.services ?? []).find(
     (item) => String(item.id) === String(record.serviceId),
   );
@@ -508,7 +538,10 @@ export function TaskDetailDrawer({
       () =>
         api.patch(`/tasks/${record.id}`, { assigneeId: assigneeId || null }),
       'Task reassigned.',
-      () => setReassigning(false),
+      () => {
+        setReassignDirty(false);
+        setReassigning(false);
+      },
     );
   }
 
@@ -712,7 +745,7 @@ export function TaskDetailDrawer({
         title="Edit task"
         subtitle="Update task fields and delivery requirements."
         open={editing}
-        onClose={() => setEditing(false)}
+        onClose={closeEdit}
         width="max-w-4xl"
       >
         {editing && (
@@ -722,7 +755,12 @@ export function TaskDetailDrawer({
             record={record}
             user={user}
             refresh={refresh}
-            close={() => setEditing(false)}
+            close={closeEdit}
+            closeAfterSave={() => {
+              setEditingDirty(false);
+              setEditing(false);
+            }}
+            onDirtyChange={setEditingDirty}
           />
         )}
       </Modal>
@@ -730,15 +768,11 @@ export function TaskDetailDrawer({
         title="Reassign task"
         subtitle="Choose an authorized team member in this client or project scope."
         open={reassigning}
-        onClose={() => setReassigning(false)}
+        onClose={closeReassignment}
         width="max-w-lg"
         footer={
           <>
-            <Button
-              variant="ghost"
-              onClick={() => setReassigning(false)}
-              type="button"
-            >
+            <Button variant="ghost" onClick={closeReassignment} type="button">
               Cancel
             </Button>
             <Button
@@ -768,7 +802,10 @@ export function TaskDetailDrawer({
             <Field label="Assignee">
               <Select
                 value={assigneeId}
-                onChange={(event) => setAssigneeId(event.target.value)}
+                onChange={(event) => {
+                  setAssigneeId(event.target.value);
+                  setReassignDirty(true);
+                }}
               >
                 <option value="">Unassigned</option>
                 {(assignment.data?.people ?? []).map((person) => (

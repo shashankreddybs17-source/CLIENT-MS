@@ -13,6 +13,7 @@ import { ClientDirectory } from './ClientDirectory.jsx';
 import { ClientProfile } from './ClientProfile.jsx';
 import { ClientEditor, clientWizardStepSchemas } from './ClientEditor.jsx';
 import { ClientGoals } from './ClientGoals.jsx';
+import { expectAccessible } from '../../test/accessibility.js';
 
 vi.mock('../../api/client.js', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -102,7 +103,7 @@ it('updates the client directory on pagination, status filtering, and search', a
       },
     };
   });
-  render(
+  const { container } = render(
     <MemoryRouter initialEntries={['/clients']}>
       <ClientDirectory user={viewer} />
     </MemoryRouter>,
@@ -110,6 +111,7 @@ it('updates the client directory on pagination, status filtering, and search', a
   expect(
     await screen.findByRole('link', { name: 'Company 1' }),
   ).toBeInTheDocument();
+  await expectAccessible(container);
   await user.click(screen.getByRole('button', { name: 'Next' }));
   expect(
     await screen.findByRole('link', { name: 'Company 2' }),

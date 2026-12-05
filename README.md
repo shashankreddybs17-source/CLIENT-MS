@@ -178,4 +178,4 @@ $env:SHOTS_PASSWORD = "your-admin-password"
 npm run shots
 ```
 
-The screenshots are saved under `docs/audit/screens/`. Each Admin module is captured at 1440 by 900. The Client Management directory, portfolio analytics, creation wizard and client profile are additionally captured at widths 1920, 1440, 1366, 1024 and 768 pixels. The command stops with an error if those pages create horizontal page overflow. It requires the frontend and backend to be running and does not add or invent data.
+The screenshots are saved under `docs/audit/screens/`. Each Admin module is captured at 1440 by 900. Client Management, Project Management, Service Management, Task Management and Work Tracker are additionally captured at 1440, 1024, 768 and 390 pixels, and the command stops if those pages create horizontal page overflow. Client Management's directory, portfolio analytics, creation wizard and profile also receive captures at 1920, 1440, 1366, 1024 and 768 pixels. The command requires the frontend and backend to be running and does not add or invent data.
