@@ -1,5 +1,5 @@
 import api, { errorMessage } from '../../api/client.js';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Button,
   EmptyState,
@@ -45,17 +45,25 @@ export function urlWithScope(path, scope) {
   return path + (query ? '?' + query : '');
 }
 
-export function useAction(onSuccess) {
+export function useAction(onSuccess, onError) {
   const [state, setState] = useState({ busy: false, error: '', message: '' });
+  const busyRef = useRef(false);
   async function run(action, message, after) {
+    if (busyRef.current) return null;
+    busyRef.current = true;
     setState({ busy: true, error: '', message: '' });
     try {
       const response = await action();
       after?.(response);
       onSuccess?.(response);
       setState({ busy: false, error: '', message });
+      return response;
     } catch (failure) {
+      onError?.(failure);
       setState({ busy: false, error: errorMessage(failure), message: '' });
+      return null;
+    } finally {
+      busyRef.current = false;
     }
   }
   return { ...state, run };

@@ -92,7 +92,7 @@ export const workFields = {
   category: z.string().trim().min(1).max(80),
   subCategory: z.string().trim().max(80).nullable().default(null),
   performedAt: instant,
-  hours: z.number().min(0.01).max(1000).nullable().default(null),
+  hours: z.number().min(0.01).max(24).nullable().default(null),
   units: z.number().int().min(1).max(100000).default(1),
   gmbReview: z.enum(['yes', 'no', 'not_applicable']).default('not_applicable'),
   evidenceIds: z.array(objectId).max(20).default([]),

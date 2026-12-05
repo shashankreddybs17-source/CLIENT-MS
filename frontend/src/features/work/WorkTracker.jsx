@@ -35,6 +35,7 @@ import {
   StatusPill,
   Table,
   Tabs,
+  requestConfirmation,
 } from '../../components/ui.jsx';
 import { useResource } from '../../components/useResource.js';
 import { can } from '../auth/access.js';
@@ -43,7 +44,7 @@ import {
   RecordEditor,
   ScorecardsPanel,
 } from '../operations/Records.jsx';
-import { WorkActions } from '../operations/Workflows.jsx';
+import { ApprovalActions, WorkActions } from '../operations/Workflows.jsx';
 import { humanize } from '../operations/definitions.js';
 import { scopeOf, showDate } from '../operations/shared.jsx';
 import WorkTrendChart from '../operations/WorkTrendChart.jsx';
@@ -71,6 +72,20 @@ const toneByStatus = {
 
 function chartFallback() {
   return <Skeleton className="h-56 w-full rounded-xl" />;
+}
+
+function RetryNotice({ error, onRetry }) {
+  if (!error) return null;
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0 flex-1">
+        <Notice error={error} />
+      </div>
+      <Button type="button" variant="secondary" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
 }
 
 function DeliveryPerformance({ points }) {
@@ -234,12 +249,14 @@ export function WorkTracker({ user, extras }) {
   const [params, setParams] = useSearchParams();
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [createDirty, setCreateDirty] = useState(false);
   const [initialValues, setInitialValues] = useState({});
   const [search, setSearch] = useState(params.get('search') ?? '');
   const [status, setStatus] = useState(params.get('status') ?? '');
   const [serviceId, setServiceId] = useState(params.get('serviceId') ?? '');
   const [page, setPage] = useState(Number(params.get('page')) || 1);
   const selectedId = params.get('record');
+  const approvalId = params.get('approval');
   const tab = tabs.some((item) => item.value === params.get('tab'))
     ? params.get('tab')
     : 'overview';
@@ -278,10 +295,17 @@ export function WorkTracker({ user, extras }) {
     tab === 'scheduled' ? '/work/schedule-slots?' + slotsQuery : null,
     revision,
   );
+  const reviewQuery = new URLSearchParams(scopeQuery);
+  reviewQuery.set('page', String(Number(params.get('reviewPage')) || 1));
+  reviewQuery.set('pageSize', '25');
   const approvals = useResource(
     tab === 'review' && can(user, 'approvals', 'view')
-      ? '/approvals' + suffix
+      ? '/approvals?' + reviewQuery
       : null,
+    revision,
+  );
+  const selectedApproval = useResource(
+    approvalId ? `/approvals/${encodeURIComponent(approvalId)}` : null,
     revision,
   );
   const selected = useResource(
@@ -304,6 +328,11 @@ export function WorkTracker({ user, extras }) {
   const dailyPace = paceItems.reduce(
     (sum, item) => sum + (item.neededPerRemainingDay ?? 0),
     0,
+  );
+  const workApprovals = (approvals.data?.items ?? []).filter(
+    (item) =>
+      ['pending_internal', 'pending_client'].includes(item.stage) &&
+      item.workId,
   );
 
   function changeParams(values) {
@@ -330,15 +359,42 @@ export function WorkTracker({ user, extras }) {
     });
     setPage(1);
   }
-  function closeCreate() {
+  async function closeCreate(force = false) {
+    if (createDirty && !force) {
+      const confirmed = await requestConfirmation({
+        title: 'Discard work entry?',
+        message: 'Your unsaved work entry will be lost.',
+        confirmLabel: 'Discard entry',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
     setCreating(false);
+    setCreateDirty(false);
     setInitialValues({});
+  }
+  async function changeCreateScope(value) {
+    if (createDirty) {
+      const confirmed = await requestConfirmation({
+        title: 'Change work scope?',
+        message: 'Changing the client or project will discard your entry.',
+        confirmLabel: 'Change scope',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    setCreateDirty(false);
+    setInitialValues({});
+    selectScope(value);
   }
   function openRecord(id) {
     changeParams({ record: id });
   }
   function closeRecord() {
     changeParams({ record: '' });
+  }
+  function closeApproval() {
+    changeParams({ approval: '' });
   }
   function refresh() {
     setRevision((current) => current + 1);
@@ -368,7 +424,7 @@ export function WorkTracker({ user, extras }) {
         action={
           <div className="flex flex-wrap gap-2">
             <Button
-              variant="secondary"
+              variant="accent"
               icon={CalendarClock}
               onClick={() => selectTab('scheduled')}
               type="button"
@@ -387,7 +443,7 @@ export function WorkTracker({ user, extras }) {
           </div>
         }
       />
-      <Notice error={scopes.error || overview.error} />
+      <RetryNotice error={scopes.error || overview.error} onRetry={refresh} />
       {overview.pending ? (
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
@@ -504,7 +560,7 @@ export function WorkTracker({ user, extras }) {
               scheduled={counts.scheduled ?? 0}
             />
             <Card title="Delivery pace" icon={Activity} className="h-full">
-              {pace.error && <Notice error={pace.error} />}
+              <RetryNotice error={pace.error} onRetry={refresh} />
               {pace.pending ? (
                 <Skeleton className="h-52 rounded-xl" />
               ) : paceItems.length ? (
@@ -538,7 +594,7 @@ export function WorkTracker({ user, extras }) {
 
       {tab === 'scheduled' && (
         <Card title="Scheduled service work" icon={CalendarClock}>
-          <Notice error={slots.error} />
+          <RetryNotice error={slots.error} onRetry={refresh} />
           {slots.pending ? (
             <Skeleton className="h-48 rounded-xl" />
           ) : slots.data?.items?.length ? (
@@ -629,7 +685,7 @@ export function WorkTracker({ user, extras }) {
           title={`Work entries · ${entries.data?.total ?? 0}`}
           icon={ClipboardList}
         >
-          <Notice error={entries.error} />
+          <RetryNotice error={entries.error} onRetry={refresh} />
           {entries.pending ? (
             <Skeleton className="h-52 rounded-xl" />
           ) : entries.data?.items?.length ? (
@@ -678,7 +734,7 @@ export function WorkTracker({ user, extras }) {
 
       {tab === 'pace' && (
         <Card title="Delivery pace" icon={Activity}>
-          <Notice error={pace.error} />
+          <RetryNotice error={pace.error} onRetry={refresh} />
           {pace.pending ? (
             <Skeleton className="h-52 rounded-xl" />
           ) : paceItems.length ? (
@@ -726,53 +782,65 @@ export function WorkTracker({ user, extras }) {
             <Notice>You do not have permission to view work approvals.</Notice>
           ) : (
             <>
-              <Notice error={approvals.error || entries.error} />
+              <RetryNotice error={approvals.error} onRetry={refresh} />
               {approvals.pending ? (
                 <Skeleton className="h-48 rounded-xl" />
-              ) : (approvals.data ?? []).filter(
-                  (item) =>
-                    ['pending_internal', 'pending_client'].includes(
-                      item.stage,
-                    ) && item.workId,
-                ).length ? (
-                <Table density="compact" className="min-w-[650px]">
-                  <thead>
-                    <tr>
-                      <th>Work item</th>
-                      <th>Review stage</th>
-                      <th>Submitted</th>
-                      <th>Open</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(approvals.data ?? [])
-                      .filter(
-                        (item) =>
-                          ['pending_internal', 'pending_client'].includes(
-                            item.stage,
-                          ) && item.workId,
-                      )
-                      .map((item) => (
-                        <tr key={item.id}>
-                          <td className="font-medium">
-                            {item.name ?? 'Work entry review'}
-                          </td>
-                          <td>
-                            <Badge tone="warning">{humanize(item.stage)}</Badge>
-                          </td>
-                          <td>{showDate(item.createdAt)}</td>
-                          <td>
-                            <Link
-                              className="font-medium text-primary hover:underline"
-                              to={`/approvals?record=${item.id}`}
-                            >
-                              Open approval
-                            </Link>
-                          </td>
+              ) : workApprovals.length ? (
+                <>
+                  <div className="overflow-x-auto">
+                    <Table density="compact" className="min-w-[650px]">
+                      <thead>
+                        <tr>
+                          <th>Approval</th>
+                          <th>Review stage</th>
+                          <th>Submitted</th>
+                          <th>Action</th>
                         </tr>
-                      ))}
-                  </tbody>
-                </Table>
+                      </thead>
+                      <tbody>
+                        {workApprovals.map((item) => (
+                          <tr key={item.id}>
+                            <td className="font-medium">
+                              {item.name ?? 'Work entry review'}
+                            </td>
+                            <td>
+                              <Badge tone="warning">
+                                {humanize(item.stage)}
+                              </Badge>
+                            </td>
+                            <td>{showDate(item.createdAt)}</td>
+                            <td>
+                              <Link
+                                className="font-medium text-primary hover:underline"
+                                to={`/work?tab=review&approval=${item.id}`}
+                              >
+                                Review
+                              </Link>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Table>
+                  </div>
+                  <div className="mt-3 flex justify-end">
+                    <Pagination
+                      page={approvals.data.page}
+                      pages={Math.max(
+                        1,
+                        Math.ceil(
+                          approvals.data.total / approvals.data.pageSize,
+                        ),
+                      )}
+                      onPageChange={(value) =>
+                        changeParams({
+                          reviewPage: value === 1 ? '' : value,
+                          approval: '',
+                        })
+                      }
+                      label="Work approval pages"
+                    />
+                  </div>
+                </>
               ) : (
                 <EmptyState icon={BadgeCheck}>
                   No work approvals are awaiting action.
@@ -841,7 +909,7 @@ export function WorkTracker({ user, extras }) {
           title="New work entry"
           subtitle="Record delivery and attach its supporting evidence."
           open
-          onClose={closeCreate}
+          onClose={() => void closeCreate()}
           width="max-w-3xl"
         >
           <div className="grid gap-4">
@@ -850,10 +918,7 @@ export function WorkTracker({ user, extras }) {
                 aria-label="Client or project"
                 required
                 value={scopeValue}
-                onChange={(event) => {
-                  setInitialValues({});
-                  selectScope(event.target.value);
-                }}
+                onChange={(event) => void changeCreateScope(event.target.value)}
               >
                 <option value="">Choose client or project</option>
                 {(scopes.data?.scopes ?? []).map((scope) => (
@@ -871,11 +936,13 @@ export function WorkTracker({ user, extras }) {
               scope={scopeOf(selectedScope)}
               user={user}
               refresh={refresh}
-              close={closeCreate}
+              close={() => void closeCreate()}
+              closeAfterSave={() => void closeCreate(true)}
+              onDirtyChange={setCreateDirty}
+              key={`${selectedScope.clientId}:${selectedScope.projectId ?? ''}:${initialValues.serviceScheduleSlotId ?? ''}`}
               initialValues={initialValues}
               compactWork
               onCreated={(id) => {
-                closeCreate();
                 setPage(1);
                 changeParams({ tab: 'entries', page: '', record: id });
               }}
@@ -887,7 +954,7 @@ export function WorkTracker({ user, extras }) {
         <Modal
           title="New work entry"
           open
-          onClose={closeCreate}
+          onClose={() => void closeCreate()}
           width="max-w-2xl"
         >
           <div className="grid gap-4">
@@ -896,9 +963,7 @@ export function WorkTracker({ user, extras }) {
               <Select
                 required
                 value={scopeValue}
-                onChange={(event) => {
-                  selectScope(event.target.value);
-                }}
+                onChange={(event) => void changeCreateScope(event.target.value)}
               >
                 <option value="">Choose client or project</option>
                 {(scopes.data?.scopes ?? []).map((scope) => (
@@ -912,7 +977,11 @@ export function WorkTracker({ user, extras }) {
               </Select>
             </Field>
             <div className="flex justify-end">
-              <Button variant="ghost" onClick={closeCreate} type="button">
+              <Button
+                variant="ghost"
+                onClick={() => void closeCreate()}
+                type="button"
+              >
                 Cancel
               </Button>
             </div>
@@ -924,7 +993,9 @@ export function WorkTracker({ user, extras }) {
           <Skeleton className="h-56 rounded-xl" />
         </SideDrawer>
       )}
-      {selected.error && <Notice error={selected.error} />}
+      {selected.error && (
+        <RetryNotice error={selected.error} onRetry={refresh} />
+      )}
       {selected.data && (
         <SideDrawer
           title="Work entry details"
@@ -940,6 +1011,41 @@ export function WorkTracker({ user, extras }) {
             refresh={refresh}
             clear={closeRecord}
             extras={extras ?? WorkActions}
+          />
+        </SideDrawer>
+      )}
+      {approvalId && selectedApproval.pending && (
+        <SideDrawer
+          title="Loading work approval"
+          open
+          onClose={closeApproval}
+          trapFocus
+        >
+          <Skeleton className="h-56 rounded-xl" />
+        </SideDrawer>
+      )}
+      {approvalId && selectedApproval.error && (
+        <SideDrawer
+          title="Work approval"
+          open
+          onClose={closeApproval}
+          trapFocus
+        >
+          <RetryNotice error={selectedApproval.error} onRetry={refresh} />
+        </SideDrawer>
+      )}
+      {selectedApproval.data && (
+        <SideDrawer
+          title={selectedApproval.data.name ?? 'Work approval'}
+          open
+          onClose={closeApproval}
+          width="max-w-2xl"
+          trapFocus
+        >
+          <ApprovalActions
+            record={selectedApproval.data}
+            user={user}
+            refresh={refresh}
           />
         </SideDrawer>
       )}
