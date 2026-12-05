@@ -10,7 +10,6 @@ import {
 } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -57,8 +56,10 @@ export function Brand({ dark = false }) {
   );
 }
 
-export function Field({ label, children, hint }) {
+export function Field({ label, children, hint, error, required = false }) {
   const id = useId();
+  const hintId = `${id}-hint`;
+  const errorId = `${id}-error`;
   let control = children;
   if (isValidElement(children)) {
     const Component =
@@ -73,23 +74,63 @@ export function Field({ label, children, hint }) {
       const multiple = Boolean(children.props.multiple);
       control = cloneElement(children, {
         id: children.props.id ?? id,
+        required: children.props.required ?? required,
+        'aria-invalid': error ? true : children.props['aria-invalid'],
+        'aria-describedby':
+          [
+            children.props['aria-describedby'],
+            hint ? hintId : null,
+            error ? errorId : null,
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined,
         className: `${children.props.className ?? ''} ${multiple ? 'min-h-28' : ''}`,
       });
       control = <Component {...control.props} />;
     } else {
-      control = cloneElement(children, { id: children.props.id ?? id });
+      control = cloneElement(children, {
+        id: children.props.id ?? id,
+        required: children.props.required ?? required,
+        'aria-invalid': error ? true : children.props['aria-invalid'],
+        'aria-describedby':
+          [
+            children.props['aria-describedby'],
+            hint ? hintId : null,
+            error ? errorId : null,
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined,
+      });
     }
   }
   return (
     <div className="grid min-w-0 gap-1.5 text-sm">
       <label
-        className={`font-medium text-text-primary ${children?.props?.required ? "after:ml-1 after:text-danger after:content-['*']" : ''}`}
+        className={`font-medium text-text-primary ${children?.props?.required || required ? "after:ml-1 after:text-danger after:content-['*']" : ''}`}
         htmlFor={control?.props?.id ?? id}
       >
         {label}
       </label>
       {control}
-      {hint && <small>{hint}</small>}
+      {hint && (
+        <small id={hintId} className="text-xs text-text-secondary">
+          {hint}
+        </small>
+      )}
+      {error && (
+        <p
+          id={errorId}
+          className="flex items-start gap-1.5 text-xs text-danger"
+          role="alert"
+        >
+          <AlertCircle
+            size={14}
+            className="mt-0.5 shrink-0"
+            aria-hidden="true"
+          />
+          <span>{error}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -291,7 +332,8 @@ export function Button({
                             : undefined;
   const variants = {
     primary: 'border-transparent bg-primary text-white hover:bg-primary-hover',
-    secondary:
+    secondary: 'border-border bg-white text-text-primary hover:bg-primary-soft',
+    accent:
       'border-transparent bg-accent text-sidebar-active-text hover:bg-accent-hover',
     danger: 'border-transparent bg-danger text-white hover:bg-red-700',
     ghost:
@@ -299,7 +341,7 @@ export function Button({
     quiet:
       'border-transparent bg-transparent text-text-secondary hover:bg-slate-100 hover:text-text-primary',
   };
-  const Leading = loading ? LoaderCircle : (Icon ?? inferredIcon ?? ArrowRight);
+  const Leading = loading ? LoaderCircle : (Icon ?? inferredIcon);
   return (
     <button
       className={`${buttonBase} ${variants[variant] ?? variants.primary} ${className}`}
@@ -398,6 +440,13 @@ export function Select({ className = '', ...props }) {
   const showSearch = searchable ?? options.length > 8;
   const placeholder =
     options.find((option) => option.value === '')?.label ?? 'Select an option';
+  const hasSelection = multiple
+    ? selectedOptions.some((option) => option.value)
+    : Boolean(selectedOptions[0]?.value) &&
+      selectedOptions[0]?.label !== filterLabel;
+  const selectedText = multiple
+    ? `${selectedOptions.filter((option) => option.value).length} selected`
+    : (selectedOptions[0]?.label ?? placeholder);
 
   useEffect(() => {
     if (open && showSearch) searchRef.current?.focus();
@@ -487,12 +536,16 @@ export function Select({ className = '', ...props }) {
         type="button"
       >
         <span className="truncate">
-          {filterLabel && <span className="text-muted">{filterLabel}: </span>}
-          {multiple
-            ? selectedOptions.length
-              ? `${selectedOptions.length} selected`
-              : placeholder
-            : (selectedOptions[0]?.label ?? placeholder)}
+          {compact && filterLabel && !hasSelection ? (
+            filterLabel
+          ) : (
+            <>
+              {filterLabel && (
+                <span className="text-muted">{filterLabel}: </span>
+              )}
+              {hasSelection ? selectedText : placeholder}
+            </>
+          )}
         </span>
         <ChevronDown
           size={15}
@@ -645,6 +698,7 @@ export function Modal({
   children,
   footer,
   width = 'max-w-2xl',
+  fixedHeight = false,
 }) {
   useEffect(() => {
     if (!open) return undefined;
@@ -665,7 +719,7 @@ export function Modal({
       <section
         aria-label={title}
         aria-modal="true"
-        className={`flex max-h-[min(90dvh,56rem)] w-full ${width} flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl`}
+        className={`flex ${fixedHeight ? 'h-[min(90dvh,56rem)]' : 'max-h-[min(90dvh,56rem)]'} w-full ${width} flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl`}
         role="dialog"
       >
         <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border bg-white px-5 py-4 sm:px-6">
@@ -1059,7 +1113,7 @@ export function KpiCard({
     </>
   );
   const className =
-    'flex min-h-[96px] h-full w-full items-center gap-3 rounded-2xl border border-border bg-white p-3 text-left shadow-[0_1px_3px_rgba(58,23,55,0.04)]';
+    'flex min-h-[96px] h-full w-full items-center gap-3 rounded-card border border-border bg-white p-3 text-left shadow-card';
   return onClick ? (
     <button
       type="button"
@@ -1122,7 +1176,7 @@ export function Card({
   const hasHeader = Boolean(title || Icon || action);
   return (
     <section
-      className={`rounded-2xl border border-border bg-card shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${variantClass} ${className}`}
+      className={`rounded-card border border-border bg-card shadow-card ${variantClass} ${className}`}
       {...props}
     >
       {hasHeader && (
@@ -1322,6 +1376,367 @@ export function ConfirmationHost() {
       {confirmation && (
         <p className="text-sm text-text-secondary">{confirmation.message}</p>
       )}
+    </Modal>
+  );
+}
+
+export function ViewToggle({ views, value, onChange, label = 'View' }) {
+  return (
+    <div
+      className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-white p-1"
+      role="group"
+      aria-label={label}
+    >
+      {views.map((entry) => {
+        const option =
+          typeof entry === 'string' ? { value: entry, label: entry } : entry;
+        const Icon = option.icon;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            onClick={() => onChange(option.value)}
+            className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${value === option.value ? 'bg-accent text-sidebar-active-text' : 'text-text-secondary hover:bg-primary-soft hover:text-text-primary'}`}
+          >
+            {Icon && <Icon size={15} aria-hidden="true" />}
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function DropZone({
+  accept,
+  maxFileSize = 10 * 1024 * 1024,
+  maxFiles = 10,
+  multiple = true,
+  hint,
+  onFilesAccepted,
+  onFilesRejected,
+  className = '',
+}) {
+  const id = useId();
+  const inputRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [error, setError] = useState('');
+  const acceptedTypes = Array.isArray(accept)
+    ? accept
+    : String(accept ?? '')
+        .split(',')
+        .map((type) => type.trim())
+        .filter(Boolean);
+  const maxSizeLabel = `${Math.max(1, Math.round(maxFileSize / 1024 / 1024))} MB`;
+
+  function receiveFiles(fileList) {
+    const incoming = Array.from(fileList ?? []);
+    const rejected = [];
+    const accepted = incoming.filter((file) => {
+      const extension = `.${file.name.split('.').pop()?.toLowerCase()}`;
+      const matchesType =
+        !acceptedTypes.length ||
+        acceptedTypes.some(
+          (type) =>
+            type === file.type ||
+            type === extension ||
+            (type.endsWith('/*') && file.type.startsWith(type.slice(0, -1))),
+        );
+      const reasons = [];
+      if (!matchesType) reasons.push('file type is not accepted');
+      if (file.size > maxFileSize) reasons.push(`file exceeds ${maxSizeLabel}`);
+      if (reasons.length) rejected.push({ file, reasons });
+      return reasons.length === 0;
+    });
+    const limited = accepted.slice(0, Math.max(0, maxFiles - files.length));
+    if (limited.length !== accepted.length)
+      rejected.push({
+        file: null,
+        reasons: [`you can add up to ${maxFiles} files`],
+      });
+    setFiles((current) => [...current, ...limited]);
+    setError(
+      rejected.length
+        ? rejected
+            .map(
+              ({ file, reasons }) =>
+                `${file?.name ?? 'Some files'}: ${reasons.join(', ')}`,
+            )
+            .join('. ')
+        : '',
+    );
+    if (limited.length) onFilesAccepted?.(limited);
+    if (rejected.length) onFilesRejected?.(rejected);
+  }
+
+  return (
+    <div className={`grid gap-2 ${className}`}>
+      <input
+        ref={inputRef}
+        id={id}
+        className="sr-only"
+        type="file"
+        accept={acceptedTypes.join(',') || undefined}
+        multiple={multiple}
+        onChange={(event) => {
+          receiveFiles(event.target.files);
+          event.target.value = '';
+        }}
+      />
+      <div
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          receiveFiles(event.dataTransfer.files);
+        }}
+        className={`grid justify-items-center gap-2 rounded-xl border border-dashed px-4 py-5 text-center transition ${dragging ? 'border-primary bg-primary-soft' : 'border-border bg-page/60'}`}
+      >
+        <Upload size={19} className="text-primary" aria-hidden="true" />
+        <p className="text-sm font-medium text-text-primary">
+          Drag files here or browse
+        </p>
+        <p className="text-xs text-text-secondary">
+          {hint ??
+            `${acceptedTypes.join(', ') || 'Any file type'} · up to ${maxSizeLabel} each`}
+        </p>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => inputRef.current?.click()}
+        >
+          Browse files
+        </Button>
+      </div>
+      {error && (
+        <p className="text-xs text-danger" role="alert">
+          {error}
+        </p>
+      )}
+      {files.length > 0 && (
+        <ul className="m-0 grid gap-1 p-0" aria-label="Selected files">
+          {files.map((file, index) => (
+            <li
+              key={`${file.name}-${file.lastModified}-${index}`}
+              className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-white px-3 py-2 text-xs"
+            >
+              <span className="truncate">{file.name}</span>
+              <span className="shrink-0 text-muted">
+                {(file.size / 1024 / 1024).toFixed(1)} MB
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function DataTableFooter({
+  total = 0,
+  page = 1,
+  pageSize = 10,
+  onPageChange,
+  onPageSizeChange,
+  itemName = 'items',
+}) {
+  const id = useId();
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const start = total ? (page - 1) * pageSize + 1 : 0;
+  const end = Math.min(total, page * pageSize);
+  return (
+    <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs text-text-secondary">
+      <span aria-live="polite">
+        Showing {start}–{end} of {total} {itemName}
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2" htmlFor={`${id}-page-size`}>
+          Rows per page
+          <Select
+            id={`${id}-page-size`}
+            aria-label="Rows per page"
+            value={pageSize}
+            onChange={(event) => onPageSizeChange?.(Number(event.target.value))}
+            className="min-h-8 w-20 py-1 text-xs"
+          >
+            {[5, 10, 20, 50].map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <Pagination
+          page={page}
+          pages={pages}
+          onPageChange={onPageChange}
+          label={`${itemName} pages`}
+        />
+      </div>
+    </footer>
+  );
+}
+
+export function ChipList({ items = [], limit = 1, getLabel, renderItem }) {
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? items : items.slice(0, limit);
+  const labelFor = (item) =>
+    getLabel?.(item) ??
+    (typeof item === 'string' ? item : (item?.name ?? String(item)));
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {visible.map((item, index) => (
+        <span key={item?.id ?? item?._id ?? `${labelFor(item)}-${index}`}>
+          {renderItem ? (
+            renderItem(item, index)
+          ) : (
+            <Badge tone="neutral">{labelFor(item)}</Badge>
+          )}
+        </span>
+      ))}
+      {!expanded && items.length > limit && (
+        <button
+          type="button"
+          className="rounded-full border border-border bg-white px-2 py-1 text-xs font-medium text-text-secondary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary"
+          onClick={() => setExpanded(true)}
+        >
+          +{items.length - limit}
+        </button>
+      )}
+      {expanded && items.length > limit && (
+        <button
+          type="button"
+          className="text-xs text-primary underline-offset-2 hover:underline"
+          onClick={() => setExpanded(false)}
+        >
+          Show less
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Stepper({
+  steps,
+  value,
+  onChange,
+  invalidSteps = [],
+  label = 'Steps',
+}) {
+  return (
+    <ol
+      aria-label={label}
+      className="grid grid-cols-2 gap-x-2 gap-y-2 sm:grid-cols-5 sm:gap-0"
+    >
+      {steps.map((entry, index) => {
+        const step = typeof entry === 'string' ? { label: entry } : entry;
+        const active = index === value;
+        const invalid = invalidSteps.includes(index) || step.invalid;
+        const complete = index < value && !invalid;
+        return (
+          <li key={step.label} className="relative min-w-0 sm:px-2">
+            <button
+              type="button"
+              aria-current={active ? 'step' : undefined}
+              aria-invalid={invalid || undefined}
+              disabled={index > value}
+              onClick={() => index < value && onChange?.(index)}
+              className={`relative z-[1] flex min-h-10 w-full items-center gap-2 rounded-lg border px-2.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary sm:justify-center sm:px-2 ${active ? 'border-primary bg-primary-soft text-primary' : complete ? 'border-primary/30 bg-white text-text-primary hover:bg-primary-soft' : invalid ? 'border-danger/40 bg-danger-soft text-danger' : 'border-border bg-white text-text-secondary'}`}
+            >
+              <span
+                className={`grid size-6 shrink-0 place-items-center rounded-full text-[11px] ${active ? 'bg-primary text-white' : complete ? 'bg-primary text-white' : invalid ? 'bg-danger text-white' : 'bg-page text-text-secondary'}`}
+              >
+                {complete ? (
+                  <Check size={13} aria-hidden="true" />
+                ) : invalid ? (
+                  <AlertCircle size={13} aria-hidden="true" />
+                ) : (
+                  index + 1
+                )}
+              </span>
+              <span className="truncate">{step.label}</span>
+            </button>
+            {index < steps.length - 1 && (
+              <span
+                aria-hidden="true"
+                className="absolute left-[calc(50%+1.25rem)] right-[-0.5rem] top-[1.25rem] hidden h-px bg-border sm:block"
+              />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function focusFirstInvalidField(form, errors) {
+  const firstName = Array.isArray(errors)
+    ? errors[0]?.path?.[0]
+    : Object.keys(errors ?? {})[0];
+  if (!firstName || !form?.elements) return null;
+  const target = form.elements.namedItem(String(firstName));
+  target?.focus?.();
+  target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  return target ?? null;
+}
+
+export function validateFormStep(schema, values, { form, focus = true } = {}) {
+  const parsed = schema.safeParse(values);
+  if (parsed.success) return { valid: true, errors: {}, issues: [] };
+  const errors = {};
+  for (const issue of parsed.error.issues) {
+    const key = String(issue.path[0] ?? '_form');
+    errors[key] ??= issue.message;
+  }
+  if (focus) focusFirstInvalidField(form, errors);
+  return { valid: false, errors, issues: parsed.error.issues };
+}
+
+export function ConfirmDialog({
+  open,
+  title = 'Confirm action',
+  description,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  danger = false,
+  loading = false,
+  onConfirm,
+  onCancel,
+}) {
+  return (
+    <Modal
+      title={title}
+      open={open}
+      onClose={onCancel}
+      width="max-w-md"
+      footer={
+        <>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onCancel}
+            disabled={loading}
+          >
+            {cancelLabel}
+          </Button>
+          <Button
+            type="button"
+            variant={danger ? 'danger' : 'primary'}
+            loading={loading}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm leading-6 text-text-secondary">{description}</p>
     </Modal>
   );
 }

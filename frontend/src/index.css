@@ -51,8 +51,29 @@
   --color-danger-soft: #fee2e2;
   --color-danger-ink: #b91c1c;
   --color-health-good: #15803d;
+  --color-health-good-soft: #dcfce7;
   --color-health-warn: #b07e0c;
+  --color-health-warn-soft: #fff1c2;
   --color-health-bad: #b91c1c;
+  --color-health-bad-soft: #fee2e2;
+  --color-status-success: var(--color-success);
+  --color-status-success-soft: var(--color-success-soft);
+  --color-status-warning: var(--color-warning);
+  --color-status-warning-soft: var(--color-warning-soft);
+  --color-status-danger: var(--color-danger);
+  --color-status-danger-soft: var(--color-danger-soft);
+  --color-status-info: var(--color-info);
+  --color-status-info-soft: var(--color-info-soft);
+  --color-priority-low: var(--color-success);
+  --color-priority-normal: var(--color-info);
+  --color-priority-high: var(--color-warning);
+  --color-priority-urgent: var(--color-danger);
+  --color-priority-low-soft: var(--color-success-soft);
+  --color-priority-normal-soft: var(--color-info-soft);
+  --color-priority-high-soft: var(--color-warning-soft);
+  --color-priority-urgent-soft: var(--color-danger-soft);
+  --radius-card: 1rem;
+  --shadow-card: 0 1px 3px rgb(58 23 55 / 0.08);
   --color-info: #0284c7;
   --color-info-soft: #e0f2fe;
   --color-info-ink: #075985;
@@ -242,42 +263,38 @@
     @apply mt-1 text-base text-text-secondary;
   }
 
-  .client-directory-premium > header > :last-child .bg-accent,
-  .client-directory-premium > header > :last-child .bg-primary {
-    @apply min-h-11 rounded-xl bg-primary px-5 text-white shadow-[0_8px_20px_rgba(80,35,76,0.18)] hover:bg-primary-hover;
-  }
-
-  .client-directory-premium > header details {
-    @apply hidden;
-  }
-
   .client-directory-premium [aria-label='Client portfolio summary'] {
     @apply gap-3;
   }
 
-  .client-directory-premium > nav[aria-label='Client management views'],
-  .client-directory-premium > .client-directory-filters,
-  .client-directory-premium > .client-renewals-card {
-    display: none !important;
-  }
-
   .client-directory-premium [aria-label='Client portfolio summary'] > button {
-    min-height: 78px !important;
+    min-height: 96px !important;
     padding: 0.75rem 1rem !important;
     border-radius: 1rem !important;
     background: rgb(255 255 255 / 0.94) !important;
     box-shadow: 0 8px 24px rgb(58 23 55 / 0.07) !important;
   }
 
-  .client-directory-premium [aria-label='Client portfolio summary'] > button > span:first-child {
+  .client-directory-premium
+    [aria-label='Client portfolio summary']
+    > button
+    > span:first-child {
     @apply size-11 rounded-2xl;
   }
 
-  .client-directory-premium [aria-label='Client portfolio summary'] > button > span:last-child > span:first-child {
+  .client-directory-premium
+    [aria-label='Client portfolio summary']
+    > button
+    > span:last-child
+    > span:first-child {
     @apply text-sm text-text-primary;
   }
 
-  .client-directory-premium [aria-label='Client portfolio summary'] > button > span:last-child > span:last-child {
+  .client-directory-premium
+    [aria-label='Client portfolio summary']
+    > button
+    > span:last-child
+    > span:last-child {
     @apply text-[1.65rem] leading-7;
   }
 
@@ -289,35 +306,20 @@
     @apply min-h-10 shrink-0 rounded-xl border border-border bg-white/70 px-5 text-sm text-text-primary;
   }
 
-  .client-directory-premium [role='tablist'] [role='tab'][aria-selected='true'] {
-    border-color: #50234c !important;
-    background: #50234c !important;
-    color: white !important;
+  .client-directory-premium
+    [role='tablist']
+    [role='tab'][aria-selected='true'] {
+    @apply border-primary bg-primary text-white;
     box-shadow: 0 6px 16px rgb(80 35 76 / 0.18) !important;
-  }
-
-  .client-directory-premium [role='tablist'] [role='tab'] span {
-    @apply hidden;
   }
 
   .client-directory-filters {
     @apply rounded-2xl border-white/80 bg-white/90 p-2 shadow-[0_8px_24px_rgba(58,23,55,0.06)];
   }
 
-  .client-filter-heading,
-  .client-saved-views {
-    @apply hidden;
-  }
-
   .client-primary-filters {
     grid-template-columns: minmax(260px, 1fr) 150px 180px;
     @apply gap-2;
-  }
-
-  .client-primary-filters > div:has([aria-label='Client view filter']),
-  .client-primary-filters > div:has([aria-label='Health filter']),
-  .client-primary-filters > .client-health-score-filter {
-    @apply hidden;
   }
 
   .client-primary-filters > .max-w-sm {
@@ -360,11 +362,6 @@
     @apply border-border/80 py-2.5;
   }
 
-  .client-table-card th:has(input[aria-label='Select all clients on this page']),
-  .client-table-card td:has(input[aria-label^='Select ']) {
-    display: none !important;
-  }
-
   .client-table-card tbody td:first-child .inline-grid {
     @apply rounded-xl;
   }
@@ -380,8 +377,7 @@
   }
 
   .client-reference-toolbar > .ml-auto > button {
-    background: white !important;
-    color: #50234c !important;
+    @apply bg-white text-primary;
   }
 
   .client-table-card tbody td:first-child + td .font-semibold,

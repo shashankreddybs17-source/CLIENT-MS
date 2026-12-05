@@ -161,6 +161,7 @@ export function FormFields({
   fields,
   record = {},
   lookups = {},
+  errors = {},
   onFieldChange,
   className = '',
 }) {
@@ -181,6 +182,7 @@ export function FormFields({
           max,
           step,
           maxLength,
+          placeholder,
         } = descriptor;
         const rawValue = record[name] ?? initial ?? '';
         const value =
@@ -206,7 +208,11 @@ export function FormFields({
               <legend>{label}</legend>
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                 {metrics.map((metric) => (
-                  <Field key={metric} label={humanize(metric)}>
+                  <Field
+                    key={metric}
+                    label={humanize(metric)}
+                    error={errors[name + ':' + metric]}
+                  >
                     <Input
                       name={name + ':' + metric}
                       type="number"
@@ -269,6 +275,7 @@ export function FormFields({
             <Field
               key={name}
               label={label}
+              error={errors[name]}
               hint={
                 multi
                   ? 'Choose one or more options using Ctrl or Command.'
@@ -302,13 +309,14 @@ export function FormFields({
           );
         }
         return (
-          <Field key={name} label={label}>
+          <Field key={name} label={label} error={errors[name]}>
             {type === 'textarea' ? (
               <Textarea
                 name={name}
                 rows={3}
                 maxLength={maxLength ?? 4000}
                 required={required}
+                placeholder={placeholder}
                 defaultValue={value}
               />
             ) : (
@@ -327,6 +335,7 @@ export function FormFields({
                 max={max ?? (type === 'number' ? 100000 : undefined)}
                 step={step}
                 maxLength={type === 'text' && name === 'name' ? 120 : undefined}
+                placeholder={placeholder}
               />
             )}
           </Field>
