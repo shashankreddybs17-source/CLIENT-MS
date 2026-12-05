@@ -87,7 +87,7 @@ async function main() {
       deviceScaleFactor: 1,
     });
     page.setDefaultTimeout(15_000);
-    await page.goto(`${baseUrl}/login`, { waitUntil: 'domcontentloaded' });
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     if (
       await page
         .getByLabel('Email address')
@@ -97,12 +97,19 @@ async function main() {
       await page.getByLabel('Email address').fill(email);
       await page.getByLabel('Password').fill(password);
       await page.getByRole('button', { name: 'Sign in' }).click();
-      await page.waitForURL((url) => !url.pathname.endsWith('/login'));
     }
-    if (/\/change-password\/?$/.test(new URL(page.url()).pathname))
+    if (
+      await page
+        .getByRole('heading', { name: 'Set a new password' })
+        .isVisible()
+        .catch(() => false)
+    )
       throw new Error(
         'The account requires a password change. Complete that once, then rerun the screenshot command.',
       );
+    await page
+      .getByRole('heading', { name: 'Dashboard', exact: true })
+      .waitFor({ state: 'visible', timeout: 15_000 });
 
     for (const [folder, title, route] of routes) {
       await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
