@@ -162,6 +162,28 @@ export function ProjectForm({
       event.preventDefault();
       const form = event.currentTarget;
       const data = new FormData(form);
+      setFormError('');
+      const requiredFields = [
+        ['name', 'Project name'],
+        ['clientId', 'Client'],
+        ['serviceId', 'Service'],
+        ['managerId', 'Project manager'],
+        ['status', 'Status'],
+        ['priority', 'Priority'],
+        ['description', 'Description'],
+      ];
+      for (const [name, labelText] of requiredFields) {
+        if (String(data.get(name) ?? '').trim()) continue;
+        setFormError(`${labelText} is required.`);
+        const label = [...form.querySelectorAll('label')].find(
+          (item) => item.textContent.trim() === labelText,
+        );
+        const control = label?.htmlFor
+          ? document.getElementById(label.htmlFor)
+          : form.elements.namedItem(name);
+        control?.focus();
+        return;
+      }
       const startsAt = String(data.get('startsAt') ?? '');
       const dueAt = String(data.get('dueAt') ?? '');
       if (startsAt && dueAt && new Date(dueAt) < new Date(startsAt)) {
@@ -202,6 +224,7 @@ export function ProjectForm({
       <form
         id="new-project-form"
         onSubmit={createProject}
+        noValidate
         className="grid gap-4"
       >
         <Card className="grid gap-3 border-accent/50 bg-gradient-to-r from-primary-soft/60 to-white p-4">
@@ -301,7 +324,7 @@ export function ProjectForm({
             </Field>
             <FormFields
               fields={detailsFields.filter(
-                ({ name }) => name !== 'description',
+                ({ name }) => !['name', 'description'].includes(name),
               )}
               record={record}
             />

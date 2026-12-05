@@ -16,7 +16,7 @@ Implemented with existing `/services`, `/service-templates`, `/services/portfoli
 
 The shared field wrapper now preserves the input label association when a field renders a sibling helper or character counter; the renewal validation test exercises this behavior.
 
-Regression coverage added for assignment selection, confirmation and archive, and renewal-date validation; the reusable-plan creation test remains. The focused Service Management suite passed: 3 tests. The full repository suite also passed: 52 frontend tests and 103 backend tests (155 total).
+Regression coverage added for assignment selection, confirmation and archive, renewal-date validation and URL-backed section navigation; the reusable-plan creation test remains. The focused Service Management suite passed: 4 tests. The full repository suite also passed: 56 frontend tests and 103 backend tests (159 total).
 
 ## Validation and limits
 

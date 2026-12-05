@@ -14,7 +14,7 @@ The Task Management directory, create-task dialog and detail-drawer images suppl
 
 The Task directory and detail drawer were already separate under `frontend/src/features/tasks/`; the form remains shared by Projects and Tasks and was not moved or duplicated. `/work` was not changed. Loading, error and populated detail drawers now share a 520px maximum width. No backend/API/schema changes were needed. Pagination and uploads continue to use existing backend endpoints and limits. Evidence: `frontend/src/features/tasks/TaskDirectory.jsx`, `frontend/src/features/operations/TaskForm.jsx`, `frontend/src/features/tasks/TaskDetailDrawer.jsx`, and `frontend/src/components/ui.jsx`.
 
-Added a regression test for invalid task date order; existing Project Management coverage confirms tasks created from a project keep project scope. The focused Task Form test passed: 1 test. The full repository suite also passed: 52 frontend tests and 103 backend tests (155 total).
+Added regression tests for invalid task date order, URL-backed tabs and filters, and task drawer open, Escape close and focus restoration; existing Project Management coverage confirms tasks created from a project keep project scope. The focused Task Management UI suite passed: 3 tests. The full repository suite also passed: 56 frontend tests and 103 backend tests (159 total).
 
 ## Validation and limits
 

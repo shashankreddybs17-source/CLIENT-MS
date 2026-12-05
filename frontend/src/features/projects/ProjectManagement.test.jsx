@@ -6,7 +6,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import api from '../../api/client.js';
 import { ConfirmationHost } from '../../components/ui.jsx';
@@ -18,6 +18,11 @@ vi.mock('../../api/client.js', () => ({
   errorMessage: (error) =>
     error.response?.data?.message ?? 'Could not load the project.',
 }));
+
+function CurrentLocation() {
+  const location = useLocation();
+  return <output data-testid="current-location">{location.search}</output>;
+}
 
 it('archives selected projects through the scoped project endpoint', async () => {
   const user = userEvent.setup();
@@ -80,6 +85,7 @@ it('applies the client and staff filters in the project directory', async () => 
   }));
   render(
     <MemoryRouter initialEntries={['/projects']}>
+      <CurrentLocation />
       <ProjectDirectory user={{ permissions: { projects: ['view'] } }} />
     </MemoryRouter>,
   );
@@ -102,7 +108,39 @@ it('applies the client and staff filters in the project directory', async () => 
       expect.anything(),
     ),
   );
+  await waitFor(() => {
+    const query = new URLSearchParams(
+      screen.getByTestId('current-location').textContent,
+    );
+    expect(query.get('status')).toBe('on_hold');
+    expect(query.get('clientId')).toBe('client');
+    expect(query.get('staffId')).toBe('staff');
+  });
   expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull();
+});
+
+it('keeps project creation in the modal and focuses the first required field', async () => {
+  const user = userEvent.setup();
+  api.get.mockImplementation(async (path) => {
+    if (path === '/projects/options')
+      return { data: { clients: [], staff: [], services: [] } };
+    if (path.startsWith('/projects/directory'))
+      return { data: { items: [], total: 0, page: 1, pageSize: 20 } };
+    return { data: [] };
+  });
+  render(
+    <MemoryRouter initialEntries={['/projects']}>
+      <ConfirmationHost />
+      <ProjectDirectory
+        user={{ permissions: { projects: ['view', 'create'] } }}
+      />
+    </MemoryRouter>,
+  );
+  await user.click(screen.getByRole('button', { name: 'New project' }));
+  const name = screen.getByRole('textbox', { name: 'Project name' });
+  await user.click(screen.getByRole('button', { name: 'Create Project' }));
+  expect(api.post).not.toHaveBeenCalled();
+  expect(name).toHaveFocus();
 });
 
 it('creates a task from the project with locked project scope and refreshes the workspace', async () => {

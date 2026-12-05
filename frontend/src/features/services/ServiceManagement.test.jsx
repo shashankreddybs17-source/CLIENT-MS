@@ -1,6 +1,6 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import api from '../../api/client.js';
 import { ConfirmationHost } from '../../components/ui.jsx';
@@ -10,6 +10,11 @@ vi.mock('../../api/client.js', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
   errorMessage: () => 'Could not load the plan.',
 }));
+
+function CurrentLocation() {
+  const location = useLocation();
+  return <output data-testid="current-location">{location.search}</output>;
+}
 
 it('selects and archives service assignments with permission and confirmation', async () => {
   const user = userEvent.setup();
@@ -118,6 +123,33 @@ it('rejects a renewal date that is not after the service start date', async () =
     ),
   ).toBeInTheDocument();
   expect(api.post).not.toHaveBeenCalledWith('/services', expect.anything());
+});
+
+it('keeps the selected Service Management section in the URL', async () => {
+  const user = userEvent.setup();
+  api.get.mockImplementation(async (path) => {
+    if (path === '/scope-options?module=services')
+      return { data: { scopes: [] } };
+    if (path === '/services/portfolio') return { data: {} };
+    if (path === '/services/portfolio/schedule') return { data: [] };
+    return { data: { items: [], total: 0, page: 1, pageSize: 20 } };
+  });
+  render(
+    <MemoryRouter initialEntries={['/services']}>
+      <CurrentLocation />
+      <ServiceManagement user={{ permissions: { services: ['view'] } }} />
+    </MemoryRouter>,
+  );
+  await user.click(
+    screen.getAllByRole('button', { name: 'Service catalog' }).at(-1),
+  );
+  await waitFor(() =>
+    expect(
+      new URLSearchParams(
+        screen.getByTestId('current-location').textContent,
+      ).get('tab'),
+    ).toBe('service-catalog'),
+  );
 });
 
 it('creates a reusable plan with distinct deliverable rules from the Service Management tab', async () => {
