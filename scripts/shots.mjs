@@ -50,33 +50,67 @@ async function saveScreenshot(page, folder, filename) {
 }
 
 async function captureClientManagement(page) {
-  await page.goto(`${baseUrl}/clients?view=analytics`, {
-    waitUntil: 'domcontentloaded',
-  });
-  await page.waitForTimeout(300);
-  if (
-    await page
-      .getByRole('heading', { name: 'Portfolio Analytics' })
-      .isVisible()
-      .catch(() => false)
-  )
-    await saveScreenshot(page, 'client-management', 'portfolio-analytics.png');
+  const widths = [1920, 1440, 1366, 1024, 768];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    const suffix = `${width}.png`;
 
-  await page.goto(`${baseUrl}/clients`, { waitUntil: 'domcontentloaded' });
-  const newClient = page.getByRole('button', { name: /new client/i });
-  if (await newClient.isVisible().catch(() => false)) {
-    await newClient.click();
-    await page.waitForTimeout(200);
-    await saveScreenshot(page, 'client-management', 'new-client-wizard.png');
-    await page.keyboard.press('Escape');
-  }
+    await page.goto(`${baseUrl}/clients`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(250);
+    await assertNoHorizontalOverflow(page, `Client directory at ${width}px`);
+    await saveScreenshot(page, 'client-management', `directory-${suffix}`);
 
-  const firstClient = page.locator('a[href^="/clients/"]').first();
-  if (await firstClient.isVisible().catch(() => false)) {
-    await firstClient.click();
+    await page.goto(`${baseUrl}/clients?view=analytics`, {
+      waitUntil: 'domcontentloaded',
+    });
     await page.waitForTimeout(300);
-    await saveScreenshot(page, 'client-management', 'client-360.png');
+    if (
+      await page
+        .getByRole('heading', { name: 'Portfolio Analytics' })
+        .isVisible()
+        .catch(() => false)
+    ) {
+      await assertNoHorizontalOverflow(
+        page,
+        `Portfolio analytics at ${width}px`,
+      );
+      await saveScreenshot(
+        page,
+        'client-management',
+        `portfolio-analytics-${suffix}`,
+      );
+    }
+
+    await page.goto(`${baseUrl}/clients`, { waitUntil: 'domcontentloaded' });
+    const newClient = page.getByRole('button', { name: /new client/i });
+    if (await newClient.isVisible().catch(() => false)) {
+      await newClient.click();
+      await page.waitForTimeout(200);
+      await assertNoHorizontalOverflow(page, `Client wizard at ${width}px`);
+      await saveScreenshot(page, 'client-management', `wizard-${suffix}`);
+      await page.keyboard.press('Escape');
+    }
+
+    const firstClient = page.locator('a[href^="/clients/"]').first();
+    if (await firstClient.isVisible().catch(() => false)) {
+      await firstClient.click();
+      await page.waitForTimeout(300);
+      await assertNoHorizontalOverflow(page, `Client profile at ${width}px`);
+      await saveScreenshot(page, 'client-management', `client-360-${suffix}`);
+    }
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+async function assertNoHorizontalOverflow(page, label) {
+  const dimensions = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    content: document.documentElement.scrollWidth,
+  }));
+  if (dimensions.content > dimensions.viewport + 2)
+    throw new Error(
+      `${label} has horizontal page overflow (${dimensions.content}px content in a ${dimensions.viewport}px viewport).`,
+    );
 }
 
 async function main() {

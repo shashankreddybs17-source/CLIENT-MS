@@ -11,4 +11,4 @@ The four reference images were supplied in the development conversation and are 
 
 ## Review limits
 
-There are no checked-in before/after browser captures or local copies of the reference images. The before/after notes above come from the implementation and styling changes, not a pixel-by-pixel browser comparison. The screenshot automation captures at 1440 × 900 and requires a running app plus an Admin account supplied through environment variables.
+There are no checked-in before/after browser captures or local copies of the reference images. The before/after notes above come from the implementation and styling changes, not a pixel-by-pixel browser comparison. Screenshot automation captures Admin modules at 1440 by 900 and captures the Client Management directory, portfolio analytics, creation wizard and profile at widths 1920, 1440, 1366, 1024 and 768. It checks for horizontal page overflow and requires a running app plus an Admin account supplied through environment variables. The browser captures have not yet been generated.
